@@ -1,8 +1,10 @@
 # Supabase schema, migrations وstaging
 
-> الحالة: الـ migration دي اتصلّحت محليًا بعد فحص إنتاج **قراءة فقط** في
-> 20 ديسمبر 2026. لم تُطبق على staging أو الإنتاج في هذه المهمة، ولم تُرفع
-> إلى GitHub. طبّقها على staging الفارغ أولًا، واختبر، وبعدها قرر الإنتاج.
+> الحالة: الـ migration دي اتصلّحت بعد فحص إنتاج **قراءة فقط** في
+> 20 ديسمبر 2026، واتطبقت على staging مرتين بنجاح ونجحت اختبارات
+> RLS/النقاط. بعدها اكتُشف غياب grants صريحة لـ `service_role` على
+> الجداول الجديدة، فاتصلّح محليًا؛ أعد تطبيق الملف المحدث كاملًا على
+> staging واختبر صلاحيات `service_role` كما تحت قبل أي قرار إنتاج.
 
 ## ملف SQL الوحيد وترتيبه
 
@@ -75,6 +77,16 @@
 - الكتابات من التطبيق عبر server actions/service role بعد تحقق الهوية
   والدور والشركة. triggers حماية الحقول تمنع authenticated من تغيير حقول
   حساسة حتى لو مُنحت صلاحيات أوسع لاحقًا.
+- `service_role` له grants صريحة بأقل صلاحية على الجداول التسعة، لأن
+  جداول staging المنشأة بواسطة `postgres` لا ترث بالضرورة صلاحيات كافية:
+  CRUD على `companies`/`profiles`/`pre_claims`، وselect/insert/update على
+  `actual_reviews`، وselect/insert على `audit_logs`، وselect فقط على
+  `company_locations` و`point_grants` و`fraud_warning_grants` و
+  `rate_limits` لأن كتاباتها تتم داخل RPCs/triggers ‏SECURITY DEFINER.
+  أي sequence مملوكة لعمود في الجداول التسعة تحصل على
+  usage/select/update لـ `service_role` فقط. لا كتابة لـ anon/authenticated.
+- `transition_claim_status()` تقفل علم `reviewfox.claim_transition`
+  فورًا بعد تحديث الحالة، فلا يبقى مفتوحًا لبقية نفس الـ transaction.
 - bucket ‏`avatars` عام للقراءة لأن الكود يستخدم `getPublicUrl`، لكن
   insert/update/delete للمالك فقط تحت مسار `<auth.uid()>/...`، بحد
   3 MiB وأنواع `image/png`, `image/jpeg`, `image/webp` فقط.
@@ -129,6 +141,76 @@ group by 1,2 having count(*) > 1;
    `company_locations`, `point_grants`, `fraud_warning_grants`,
    `audit_logs`, `rate_limits`.
    وتحقق أن bucket ‏`avatars` موجود بحد الحجم والأنواع أعلاه.
+
+### إعادة تطبيق تحديث صلاحيات service_role واختباره
+
+لو staging كان مطبقًا عليه إصدار قبل grants ‏`service_role`، أعد تشغيل
+ملف migration المحدث **كاملًا** في SQL Editor الخاص بـ staging فقط؛
+الملف idempotent ولا يغير بيانات. بعدها تحقق من مصفوفة الصلاحيات:
+
+```sql
+select t.table_name,
+       has_table_privilege('service_role', 'public.' || t.table_name, 'SELECT') as can_select,
+       has_table_privilege('service_role', 'public.' || t.table_name, 'INSERT') as can_insert,
+       has_table_privilege('service_role', 'public.' || t.table_name, 'UPDATE') as can_update,
+       has_table_privilege('service_role', 'public.' || t.table_name, 'DELETE') as can_delete,
+       has_table_privilege('authenticated', 'public.' || t.table_name, 'INSERT') as auth_can_insert,
+       has_table_privilege('anon', 'public.' || t.table_name, 'SELECT') as anon_can_select
+from (values
+  ('companies'), ('profiles'), ('pre_claims'), ('actual_reviews'),
+  ('company_locations'), ('point_grants'), ('fraud_warning_grants'),
+  ('audit_logs'), ('rate_limits')
+) as t(table_name)
+order by t.table_name;
+```
+
+المتوقع: select للجداول التسعة؛ insert/update/delete فقط كما في قسم
+الصلاحيات أعلاه؛ و`auth_can_insert` و`anon_can_select` كلاهما false.
+
+ثم اختبر عمليات مشروعة كـ `service_role` داخل transaction تنتهي
+بـ rollback، فلا تبقى بيانات اختبار:
+
+```sql
+begin;
+set local role service_role;
+
+insert into public.companies (id, name)
+values ('00000000-0000-4000-8000-000000000001', 'Service Role Grant Test');
+
+insert into public.audit_logs (company_id, action, entity_type, entity_id)
+values (
+  '00000000-0000-4000-8000-000000000001',
+  'staging.service_role_grant_test',
+  'company',
+  '00000000-0000-4000-8000-000000000001'
+);
+
+update public.companies
+set name = 'Service Role Grant Test Updated'
+where id = '00000000-0000-4000-8000-000000000001';
+
+select id, name from public.companies
+where id = '00000000-0000-4000-8000-000000000001';
+
+rollback;
+```
+
+وأخيرًا، في transaction منفصلة، اختبر أن تحديث status مباشرة كـ
+`service_role` يفشل من guard لا من غياب صلاحية الجدول. استبدل UUID
+بمطالبة pending تجريبية موجودة على staging:
+
+```sql
+begin;
+set local role service_role;
+update public.pre_claims
+set status = 'needs_review'
+where id = '<EXISTING_PENDING_STAGING_CLAIM_UUID>';
+rollback;
+```
+
+المتوقع خطأ `Claim status may only change via transition_claim_status()`
+برمز `42501`، وليس `permission denied for table pre_claims`. الخطأ ينهي
+الـ transaction؛ لا تعتبر rollback بعدها خطوة إلزامية لو المحرر أغلقها.
 
 ### 2) إنشاء auth users وbootstrap super_admin
 

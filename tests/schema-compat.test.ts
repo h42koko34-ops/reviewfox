@@ -71,6 +71,55 @@ test('transitionClaim fails closed when RPC is unavailable (no fallback writes)'
   assert.equal(tableWrites, 0);
 });
 
+test('service_role has explicit least-privilege grants on all nine tables', () => {
+  assert.match(
+    migration,
+    /revoke all on public\.companies, public\.profiles, public\.pre_claims,[\s\S]*?from service_role;/,
+  );
+  assert.match(migration, /grant usage on schema public to service_role;/);
+  assert.match(
+    migration,
+    /grant select, insert, update, delete\s+on public\.companies, public\.profiles, public\.pre_claims\s+to service_role;/,
+  );
+  assert.match(
+    migration,
+    /grant select, insert, update on public\.actual_reviews to service_role;/,
+  );
+  assert.match(migration, /grant select on public\.company_locations to service_role;/);
+  assert.match(
+    migration,
+    /grant select on public\.point_grants, public\.fraud_warning_grants\s+to service_role;/,
+  );
+  assert.match(migration, /grant select, insert on public\.audit_logs to service_role;/);
+  assert.match(migration, /grant select on public\.rate_limits to service_role;/);
+  // Sequences owned by the nine tables (none today) are covered dynamically.
+  assert.match(migration, /dep\.deptype in \('a', 'i'\)/);
+  assert.match(
+    migration,
+    /grant usage, select, update on sequence %I\.%I to service_role/,
+  );
+});
+
+test('anon/authenticated never receive table write grants', () => {
+  const grantStatements = migration.match(/grant [^;]+;/g) ?? [];
+  for (const statement of grantStatements) {
+    if (/to (public|anon|authenticated)\b/.test(statement)) {
+      assert.doesNotMatch(
+        statement,
+        /\b(insert|update|delete|truncate|references|trigger)\b/,
+        `write grant leaked to a client role: ${statement}`,
+      );
+    }
+  }
+  assert.doesNotMatch(migration, /grant [^;]*\b(insert|update|delete)\b[^;]*to anon/);
+});
+
+test('claim transition guard flag is closed after the RPC status update', () => {
+  const onIndex = migration.indexOf("set_config('reviewfox.claim_transition', 'on', true)");
+  const offIndex = migration.indexOf("set_config('reviewfox.claim_transition', 'off', true)");
+  assert.ok(onIndex >= 0 && offIndex > onIndex);
+});
+
 test('leaderboard return-type change and storage owner policies are explicit', () => {
   assert.match(migration, /drop function if exists public\.get_company_leaderboard\(\);/);
   assert.match(migration, /returns table \(profile_id uuid, full_name text, points integer, fraud_warnings integer\)/);

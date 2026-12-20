@@ -764,6 +764,11 @@ begin
      where id = v_claim.id;
   end if;
 
+  -- Close the guard bypass immediately after the status update. Without
+  -- this, the transaction-local flag would remain on for later statements
+  -- in the same transaction and could allow a direct status update.
+  perform set_config('reviewfox.claim_transition', 'off', true);
+
   insert into public.audit_logs (company_id, actor_id, action, entity_type, entity_id, details)
   values (p_company_id, p_actor, 'claim_transition', 'pre_claim', v_claim.id,
           jsonb_build_object('from', v_from, 'to', p_to));
@@ -838,6 +843,9 @@ end $$;
 -- RLS + grants. Authenticated clients get SELECT only, on safe columns, with
 -- row policies scoped to authenticated. All writes go through server actions
 -- / service role after application authorization. Anon gets nothing.
+-- service_role gets explicit least-privilege table grants because tables
+-- created by postgres on an empty staging project do not reliably inherit
+-- usable grants for it. RLS does not substitute for table privileges.
 -- ---------------------------------------------------------------------------
 alter table public.companies enable row level security;
 alter table public.profiles enable row level security;
@@ -853,6 +861,69 @@ revoke all on public.companies, public.profiles, public.pre_claims,
   public.actual_reviews, public.company_locations, public.point_grants,
   public.fraud_warning_grants, public.audit_logs, public.rate_limits
   from public, anon, authenticated;
+
+-- Reset any broad/default service_role privileges, then grant only what the
+-- server-side admin client and documented maintenance flows use. The
+-- SECURITY DEFINER RPCs/triggers perform grant-ledger and rate-limit writes
+-- as their owner, so service_role does not need direct writes there.
+revoke all on public.companies, public.profiles, public.pre_claims,
+  public.actual_reviews, public.company_locations, public.point_grants,
+  public.fraud_warning_grants, public.audit_logs, public.rate_limits
+  from service_role;
+grant usage on schema public to service_role;
+
+-- Full CRUD used by authorized server actions / account lifecycle.
+grant select, insert, update, delete
+  on public.companies, public.profiles, public.pre_claims
+  to service_role;
+-- Google sync/webhook/matching insert and update reviews; app never deletes.
+grant select, insert, update on public.actual_reviews to service_role;
+-- Branch lookup only in current app code.
+grant select on public.company_locations to service_role;
+-- Ledgers are written/deleted only by transition RPC/delete trigger.
+grant select on public.point_grants, public.fraud_warning_grants
+  to service_role;
+-- Audit trail is append-only for the app.
+grant select, insert on public.audit_logs to service_role;
+-- Rate-limit writes happen only inside check_rate_limit().
+grant select on public.rate_limits to service_role;
+
+-- No sequences exist in the current schema (UUID/text keys), but grant any
+-- sequence owned by a column of the nine tables so a future serial/identity
+-- column does not break service-role inserts. This is idempotent and does
+-- not grant sequences belonging to unrelated tables.
+do $$
+declare r record;
+begin
+  for r in
+    select distinct seq_ns.nspname as sequence_schema,
+           seq.relname as sequence_name
+      from pg_class seq
+      join pg_namespace seq_ns on seq_ns.oid = seq.relnamespace
+      join pg_depend dep
+        on dep.classid = 'pg_class'::regclass
+       and dep.objid = seq.oid
+       and dep.deptype in ('a', 'i')
+      join pg_class tbl on tbl.oid = dep.refobjid
+      join pg_namespace tbl_ns on tbl_ns.oid = tbl.relnamespace
+     where seq.relkind = 'S'
+       and tbl_ns.nspname = 'public'
+       and tbl.relname in (
+         'companies', 'profiles', 'pre_claims', 'actual_reviews',
+         'company_locations', 'point_grants', 'fraud_warning_grants',
+         'audit_logs', 'rate_limits'
+       )
+  loop
+    execute format(
+      'revoke all on sequence %I.%I from public, anon, authenticated',
+      r.sequence_schema, r.sequence_name
+    );
+    execute format(
+      'grant usage, select, update on sequence %I.%I to service_role',
+      r.sequence_schema, r.sequence_name
+    );
+  end loop;
+end $$;
 
 grant select (id, name, status, default_lang, max_employees,
   current_employees_count, max_daily_claims_per_employee, reward_per_review,

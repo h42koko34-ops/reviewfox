@@ -37,7 +37,9 @@ export interface Company {
   current_employees_count: number;
   max_daily_claims_per_employee: number;
   reward_per_review: number;
-  webhook_secret: string | null;
+  google_connected_email?: string | null;
+  google_connected_at?: string | null;
+  timezone?: string | null;
   google_review_url: string | null;
   google_place_id: string | null;
   enabled_features: EnabledFeatures;
@@ -81,12 +83,17 @@ export interface PreClaim {
   longitude?: number | null;
   location_zone?: string | null;
   status: ClaimStatus;
+  matched_at?: string | null;
+  decided_by?: string | null;
+  decided_at?: string | null;
+  reward_amount_snapshot?: number | null;
   created_at: string;
 }
 
 export interface ActualReview {
   id: string;
   company_id: string;
+  google_review_id?: string | null;
   reviewer_name: string | null;
   review_text: string | null;
   rating: number | null;

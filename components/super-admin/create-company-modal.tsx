@@ -1,7 +1,7 @@
 // File: components/super-admin/create-company-modal.tsx
 'use client';
 
-import { useEffect, useState, useTransition } from 'react';
+import { useState, useSyncExternalStore, useTransition } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { Loader2, MapPin, Link2, Building2, Plus, Trash2, X } from 'lucide-react';
@@ -33,16 +33,14 @@ const initialForm = {
 export function CreateCompanyModal({ open, onOpenChange, onCreated }: Props) {
   const { t, dir } = useLanguage();
   const isAr = dir === 'rtl';
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(() => () => {}, () => true, () => false);
   const [form, setForm] = useState(initialForm);
   const [branches, setBranches] = useState<BranchItem[]>([
     { name: 'الفرع الرئيسي', reviewUrl: '', placeId: '' },
   ]);
   const [isPending, startTransition] = useTransition();
+  const [webhookSecretOnce, setWebhookSecretOnce] = useState<string | null>(null);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   if (!open || !mounted) return null;
 
@@ -103,7 +101,12 @@ export function CreateCompanyModal({ open, onOpenChange, onCreated }: Props) {
         onCreated(result.company);
         setForm(initialForm);
         setBranches([{ name: 'الفرع الرئيسي', reviewUrl: '', placeId: '' }]);
-        onOpenChange(false);
+        if (result.webhookSecretOnce) {
+          // Keep the modal open: this secret is shown exactly once.
+          setWebhookSecretOnce(result.webhookSecretOnce);
+        } else {
+          onOpenChange(false);
+        }
       } else {
         toast.error(result.error ?? t.createCompany.toastError);
       }
@@ -114,7 +117,7 @@ export function CreateCompanyModal({ open, onOpenChange, onCreated }: Props) {
     form.companyName.trim().length > 1 &&
     form.adminFullName.trim().length > 1 &&
     /\S+@\S+\.\S+/.test(form.adminEmail) &&
-    form.adminPassword.length >= 8;
+    form.adminPassword.length >= 10;
 
   return createPortal(
     <div
@@ -135,6 +138,24 @@ export function CreateCompanyModal({ open, onOpenChange, onCreated }: Props) {
             </h2>
             <p className="text-xs text-zinc-400 mt-1">{t.createCompany.description}</p>
           </div>
+        {webhookSecretOnce && (
+          <div role="alert" className="mt-4 space-y-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4">
+            <p className="text-xs font-bold text-amber-300">
+              {isAr
+                ? 'مفتاح Webhook للشركة — انسخه الآن، لن يظهر مرة أخرى:'
+                : 'Company webhook secret — copy it now, it will not be shown again:'}
+            </p>
+            <div className="flex items-center gap-2">
+              <Input dir="ltr" readOnly value={webhookSecretOnce} aria-label="Webhook secret" className="font-mono text-xs bg-zinc-950 border-white/15" />
+              <Button type="button" variant="outline" onClick={() => navigator.clipboard.writeText(webhookSecretOnce)}>
+                {isAr ? 'نسخ' : 'Copy'}
+              </Button>
+              <Button type="button" onClick={() => { setWebhookSecretOnce(null); onOpenChange(false); }}>
+                {isAr ? 'تم' : 'Done'}
+              </Button>
+            </div>
+          </div>
+        )}
           <button
             type="button"
             onClick={() => onOpenChange(false)}

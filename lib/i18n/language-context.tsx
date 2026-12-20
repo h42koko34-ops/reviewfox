@@ -36,6 +36,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
         : navigator.language?.toLowerCase().startsWith('ar')
           ? 'ar'
           : 'en';
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing from an external system (DOM/localStorage/geolocation/fetch)
     setLanguageState(initial);
     setMounted(true);
   }, []);

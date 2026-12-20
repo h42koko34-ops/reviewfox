@@ -106,13 +106,11 @@ export function PayrollPanel({
           </Button>
         ) : (
           <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="inline-block">
+            <TooltipTrigger render={<span className="inline-block" />}>
                 <Button disabled className="gap-2 opacity-60">
                   <Lock className="h-4 w-4" />
                   {t.dashboard.excelExport.button}
                 </Button>
-              </span>
             </TooltipTrigger>
             <TooltipContent className="max-w-xs text-center">{t.dashboard.excelExport.lockedTooltip}</TooltipContent>
           </Tooltip>

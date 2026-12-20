@@ -9,6 +9,7 @@ import { Globe, LogOut, Moon, ShieldCheck, Sun } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/lib/i18n/language-context';
 import { createClient } from '@/lib/supabase/client';
+import { clearClientCaches } from '@/components/session';
 
 // النافبار الأساسي للموظفين ومديري الشركات
 export function Navbar() {
@@ -19,6 +20,7 @@ export function Navbar() {
   async function handleLogout() {
     const supabase = createClient();
     await supabase.auth.signOut();
+    await clearClientCaches();
     router.push('/login');
     router.refresh();
   }
@@ -75,6 +77,7 @@ export function SuperAdminNavbar() {
   async function handleLogout() {
     const supabase = createClient();
     await supabase.auth.signOut();
+    await clearClientCaches();
     router.push('/login');
     router.refresh();
   }

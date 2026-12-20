@@ -6,6 +6,7 @@ import { ShieldOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/lib/i18n/language-context';
 import { createClient } from '@/lib/supabase/client';
+import { clearClientCaches } from '@/components/session';
 
 export default function SuspendedPage() {
   const { t, toggleLanguage, language } = useLanguage();
@@ -14,6 +15,7 @@ export default function SuspendedPage() {
   async function handleLogout() {
     const supabase = createClient();
     await supabase.auth.signOut();
+    await clearClientCaches();
     router.push('/login');
   }
 

@@ -15,6 +15,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { createClient } from '@/lib/supabase/client';
+import { deleteMyAccountAction, updateMyAccountAction } from '@/app/account/actions';
 
 export default function EmployeeSettingsPage() {
   const router = useRouter();
@@ -28,6 +29,7 @@ export default function EmployeeSettingsPage() {
   const [username, setUsername] = useState<string>('');
   const [avatarUrl, setAvatarUrl] = useState<string>('');
   const [email, setEmail] = useState<string>('');
+  const [phone, setPhone] = useState<string>('');
 
   // Loading & feedback states
   const [isUpdatingProfile, setIsUpdatingProfile] = useState(false);
@@ -37,6 +39,8 @@ export default function EmployeeSettingsPage() {
 
   const [password, setPassword] = useState<string>('');
   const [passwordConfirm, setPasswordConfirm] = useState<string>('');
+  const [currentPassword, setCurrentPassword] = useState<string>('');
+  const [deletePassword, setDeletePassword] = useState<string>('');
 
   const [statusMessage, setStatusMessage] = useState<{
     type: 'success' | 'error';
@@ -45,6 +49,7 @@ export default function EmployeeSettingsPage() {
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reading DOM lang (external)
       setIsAr(document.documentElement.lang !== 'en');
     }
 
@@ -68,16 +73,23 @@ export default function EmployeeSettingsPage() {
         setUsername(user.email?.split('@')[0] || '');
         setAvatarUrl(metaAvatar);
 
-        // Try loading from users or profiles table if present
         const { data: profile } = await supabase
-          .from('users')
-          .select('full_name, avatar_url')
+          .from('profiles')
+          .select('full_name, avatar_url, email, phone')
           .eq('id', user.id)
           .maybeSingle();
 
-        if (profile) {
-          if (profile.full_name) setFullName(profile.full_name);
-          if (profile.avatar_url) setAvatarUrl(profile.avatar_url);
+        const row = profile as {
+          full_name: string | null;
+          avatar_url: string | null;
+          email: string | null;
+          phone: string | null;
+        } | null;
+        if (row) {
+          if (row.full_name) setFullName(row.full_name);
+          if (row.avatar_url) setAvatarUrl(row.avatar_url);
+          if (row.email) setEmail(row.email);
+          if (row.phone) setPhone(row.phone);
         }
       }
     };
@@ -94,116 +106,73 @@ export default function EmployeeSettingsPage() {
     if (!userId) return;
     setIsUpdatingProfile(true);
     setStatusMessage(null);
-
     try {
-      const supabase = createClient();
-
-      // 1. Update Supabase Auth user metadata
-      const { error: authError } = await supabase.auth.updateUser({
-        data: {
-          full_name: fullName.trim(),
-          name: fullName.trim(),
-          avatar_url: avatarUrl.trim(),
-        },
+      const result = await updateMyAccountAction({
+        fullName: fullName.trim(),
+        email,
+        phone,
+        avatarUrl: avatarUrl.trim() || null,
       });
-
-      if (authError) throw authError;
-
-      // 2. Also update public users table if applicable
-      await supabase
-        .from('users')
-        .update({
-          full_name: fullName.trim(),
-        })
-        .eq('id', userId);
-
-      showMessage(
-        'success',
-        isAr ? 'تم تحديث بيانات الحساب بنجاح!' : 'Profile updated successfully!'
-      );
+      if (!result.success) throw new Error(result.error ?? 'update failed');
+      showMessage('success', isAr ? 'تم تحديث بيانات الحساب بنجاح!' : 'Profile updated successfully!');
       router.refresh();
-    } catch (err: unknown) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : isAr
-          ? 'حدث خطأ أثناء تحديث الحساب'
-          : 'Failed to update profile';
-      showMessage('error', message);
+    } catch {
+      showMessage('error', isAr ? 'حدث خطأ أثناء تحديث الحساب' : 'Failed to update profile');
     } finally {
       setIsUpdatingProfile(false);
     }
   };
 
   const handleChangePassword = async () => {
-    if (!password || password.length < 6) {
-      showMessage(
-        'error',
-        isAr
-          ? 'كلمة المرور يجب أن تكون 6 أحرف على الأقل'
-          : 'Password must be at least 6 characters'
-      );
+    if (!currentPassword) {
+      showMessage('error', isAr ? 'أدخل كلمة المرور الحالية أولًا' : 'Enter your current password first');
       return;
     }
-
+    if (!password || password.length < 10) {
+      showMessage('error', isAr ? 'كلمة المرور يجب أن تكون 10 أحرف على الأقل' : 'Password must be at least 10 characters');
+      return;
+    }
     if (password !== passwordConfirm) {
-      showMessage(
-        'error',
-        isAr ? 'كلمتا المرور غير متطابقتين' : 'Passwords do not match'
-      );
+      showMessage('error', isAr ? 'كلمتا المرور غير متطابقتين' : 'Passwords do not match');
       return;
     }
-
     setIsChangingPassword(true);
     setStatusMessage(null);
-
     try {
-      const supabase = createClient();
-      const { error } = await supabase.auth.updateUser({ password });
-
-      if (error) throw error;
-
+      const result = await updateMyAccountAction({
+        fullName: fullName.trim(),
+        email,
+        phone,
+        avatarUrl: avatarUrl.trim() || null,
+        newPassword: password,
+        currentPassword,
+      });
+      if (!result.success) throw new Error(result.error ?? 'update failed');
       setPassword('');
       setPasswordConfirm('');
-      showMessage(
-        'success',
-        isAr ? 'تم تغيير كلمة المرور بنجاح!' : 'Password updated successfully!'
-      );
-    } catch (err: unknown) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : isAr
-          ? 'فشل تغيير كلمة المرور'
-          : 'Failed to change password';
-      showMessage('error', message);
+      setCurrentPassword('');
+      showMessage('success', isAr ? 'تم تغيير كلمة المرور بنجاح!' : 'Password updated successfully!');
+    } catch {
+      showMessage('error', isAr ? 'فشل تغيير كلمة المرور' : 'Failed to change password');
     } finally {
       setIsChangingPassword(false);
     }
   };
 
   const handleDeleteAccount = async () => {
+    if (!deletePassword) {
+      showMessage('error', isAr ? 'أدخل كلمة المرور الحالية لتأكيد الحذف' : 'Enter your current password to confirm deletion');
+      return;
+    }
     setIsDeletingAccount(true);
     setStatusMessage(null);
-
     try {
-      const supabase = createClient();
-      if (userId) {
-        // Deactivate or remove from users table if permitted by RLS
-        await supabase.from('users').delete().eq('id', userId);
-      }
-
-      await supabase.auth.signOut();
+      const result = await deleteMyAccountAction(deletePassword);
+      if (!result.success) throw new Error(result.error ?? 'delete failed');
       router.push('/login');
-    } catch (err: unknown) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : isAr
-          ? 'فشل حذف الحساب'
-          : 'Failed to delete account';
-      showMessage('error', message);
-    } finally {
+      router.refresh();
+    } catch {
+      showMessage('error', isAr ? 'فشل حذف الحساب' : 'Failed to delete account');
       setIsDeletingAccount(false);
       setShowDeleteConfirm(false);
     }
@@ -231,6 +200,8 @@ export default function EmployeeSettingsPage() {
         {/* Status Alert */}
         {statusMessage && (
           <div
+            role="status"
+            aria-live="polite"
             className={`flex items-center gap-2 rounded-xl p-3 text-sm font-medium border ${
               statusMessage.type === 'success'
                 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
@@ -271,10 +242,11 @@ export default function EmployeeSettingsPage() {
 
           <div className="space-y-3">
             <div>
-              <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
+              <label htmlFor="settings-full-name" className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
                 {isAr ? 'الاسم المعروض' : 'Display Name'}
               </label>
               <Input
+                id="settings-full-name"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder={isAr ? 'أدخل اسمك الكامل' : 'Enter your display name'}
@@ -337,6 +309,18 @@ export default function EmployeeSettingsPage() {
           <div className="space-y-3">
             <Input
               type="password"
+              autoComplete="current-password"
+              aria-label={isAr ? 'كلمة المرور الحالية' : 'Current password'}
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              placeholder={isAr ? 'كلمة المرور الحالية' : 'Current password'}
+              className="w-full"
+              disabled={isChangingPassword}
+            />
+            <Input
+              type="password"
+              autoComplete="new-password"
+              aria-label={isAr ? 'كلمة المرور الجديدة' : 'New password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={isAr ? 'كلمة المرور الجديدة' : 'New password'}
@@ -398,6 +382,16 @@ export default function EmployeeSettingsPage() {
                   ? 'هل أنت متأكد من رغبتك في حذف الحساب؟'
                   : 'Are you sure you want to delete your account?'}
               </p>
+              <Input
+                type="password"
+                autoComplete="current-password"
+                aria-label={isAr ? 'كلمة المرور الحالية لتأكيد الحذف' : 'Current password to confirm deletion'}
+                value={deletePassword}
+                onChange={(e) => setDeletePassword(e.target.value)}
+                placeholder={isAr ? 'كلمة المرور الحالية' : 'Current password'}
+                className="w-full"
+                disabled={isDeletingAccount}
+              />
               <div className="flex items-center gap-2">
                 <Button
                   type="button"
@@ -412,7 +406,7 @@ export default function EmployeeSettingsPage() {
                   type="button"
                   variant="destructive"
                   onClick={handleDeleteAccount}
-                  disabled={isDeletingAccount}
+                  disabled={isDeletingAccount || !deletePassword}
                   className="flex-1 bg-red-600 hover:bg-red-700 text-white"
                 >
                   {isDeletingAccount ? (

@@ -10,13 +10,12 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <ThemeProvider
       attribute="class"
       defaultTheme="dark"
-      forcedTheme="dark"
-      enableSystem={false}
+      enableSystem
       disableTransitionOnChange
     >
       <LanguageProvider>
         {children}
-        <Toaster theme="dark" richColors position="top-center" />
+        <Toaster richColors position="top-center" />
       </LanguageProvider>
     </ThemeProvider>
   );

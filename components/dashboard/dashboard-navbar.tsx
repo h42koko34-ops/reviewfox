@@ -9,6 +9,7 @@ import { Globe, LogOut, Moon, Store, Sun } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/lib/i18n/language-context';
 import { createClient } from '@/lib/supabase/client';
+import { clearClientCaches } from '@/components/session';
 
 export function DashboardNavbar({ companyName }: { companyName: string }) {
   const { theme, setTheme } = useTheme();
@@ -18,6 +19,7 @@ export function DashboardNavbar({ companyName }: { companyName: string }) {
   async function handleLogout() {
     const supabase = createClient();
     await supabase.auth.signOut();
+    await clearClientCaches();
     router.push('/login');
     router.refresh();
   }

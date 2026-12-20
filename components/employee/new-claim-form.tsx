@@ -29,10 +29,9 @@ const initialForm = {
   invoiceTimestamp: new Date().toISOString().slice(0, 16),
   selectedTags: [] as string[],
   voiceTranscript: '',
-  verificationCode: '',
   ocrCapturedName: '',
-  qrScannedAt: null as string | null,
   clientPhone: '',
+  clientConsent: false,
 };
 
 /**
@@ -63,7 +62,7 @@ export function NewClaimForm({ enabledFeatures, remaining, onSubmitted, googleRe
   const [form, setForm] = useState(initialForm);
   const [isPending, startTransition] = useTransition();
   const [isRecording, setIsRecording] = useState(false);
-  const recognitionRef = useRef<any>(null);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
 
   const [gps, setGps] = useState<{
     lat: number | null;
@@ -77,55 +76,22 @@ export function NewClaimForm({ enabledFeatures, remaining, onSubmitted, googleRe
       setGps((prev) => ({ ...prev, status: 'error' }));
       return;
     }
-
     setGps((prev) => ({ ...prev, status: 'loading' }));
-
     navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        const { latitude, longitude } = position.coords;
-        let zoneName = `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
-
-        try {
-          const res = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=ar`
-          );
-          if (res.ok) {
-            const data = await res.json();
-            const addr = data?.address;
-            if (addr) {
-              const area =
-                addr.suburb ||
-                addr.neighbourhood ||
-                addr.city_district ||
-                addr.quarter ||
-                addr.town ||
-                addr.village ||
-                '';
-              const city = addr.city || addr.state || '';
-              const combined = [area, city].filter(Boolean).join(' - ');
-              if (combined) zoneName = combined;
-            }
-          }
-        } catch (err) {
-          console.error('[ReviewFox] Reverse geocoding error:', err);
-        }
-
-        setGps({
-          lat: latitude,
-          lng: longitude,
-          zone: zoneName,
-          status: 'success',
-        });
+      (position) => {
+        // Reduced precision (~1 km): enough for a branch zone, not a precise
+        // trail. Coordinates are never sent to a third-party geocoder.
+        const lat = Math.round(position.coords.latitude * 100) / 100;
+        const lng = Math.round(position.coords.longitude * 100) / 100;
+        setGps({ lat, lng, zone: `${lat.toFixed(2)}, ${lng.toFixed(2)}`, status: 'success' });
       },
-      (err) => {
-        console.warn('[ReviewFox] Geolocation error:', err);
-        setGps((prev) => ({ ...prev, status: 'error' }));
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+      () => setGps((prev) => ({ ...prev, status: 'error' })),
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 }
     );
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- geolocation is an external system
     detectLocation();
   }, [detectLocation]);
 
@@ -147,16 +113,25 @@ export function NewClaimForm({ enabledFeatures, remaining, onSubmitted, googleRe
     }));
   }
 
-  function handleQrScan() {
-    setForm((prev) => ({ ...prev, qrScannedAt: new Date().toISOString() }));
-    toast.success(t.employee.newClaimForm.qrScannedAt);
-  }
-
   function toggleVoiceRecording() {
     if (typeof window === 'undefined') return;
 
-    const SpeechRecognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    type Recognition = {
+      lang: string;
+      interimResults: boolean;
+      maxAlternatives: number;
+      onstart: (() => void) | null;
+      onresult: ((event: { results: { 0: { transcript: string } }[] }) => void) | null;
+      onerror: (() => void) | null;
+      onend: (() => void) | null;
+      start: () => void;
+      stop: () => void;
+    };
+    const w = window as unknown as {
+      SpeechRecognition?: new () => Recognition;
+      webkitSpeechRecognition?: new () => Recognition;
+    };
+    const SpeechRecognition = w.SpeechRecognition || w.webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
       toast.error(
@@ -183,7 +158,7 @@ export function NewClaimForm({ enabledFeatures, remaining, onSubmitted, googleRe
       toast.info(isAr ? 'تحدث الآن... جاري الاستماع 🎙️' : 'Listening... Speak now 🎙️');
     };
 
-    recognition.onresult = (event: any) => {
+    recognition.onresult = (event) => {
       const transcript = event.results[0][0].transcript;
       setForm((prev) => ({
         ...prev,
@@ -208,6 +183,10 @@ export function NewClaimForm({ enabledFeatures, remaining, onSubmitted, googleRe
   }
 
   function openWhatsAppChat(phoneInput: string, clientNameInput: string) {
+    if (!form.clientConsent) {
+      toast.error(isAr ? 'لا يمكن إرسال واتساب قبل تأكيد موافقة العميل على التواصل' : 'Client consent is required before sending WhatsApp');
+      return false;
+    }
     const formattedPhone = formatPhoneForWhatsApp(phoneInput);
     if (formattedPhone.length < 10) {
       toast.error(
@@ -224,8 +203,8 @@ export function NewClaimForm({ enabledFeatures, remaining, onSubmitted, googleRe
       : '';
 
     const message = isAr
-      ? `مرحباً ${clientGreeting} 🌟\nشكراً لزيارتك لنا اليوم! يسعدنا جداً معرفة رأيك وتقييم تجربتك معنا على جوجل، فهذا يساعدنا كثيراً على تقديم أفضل خدمة دائماً.${reviewLinkPart}`
-      : `Hello ${clientNameInput.trim() || 'there'} 🌟\nThank you for visiting us today! We would love to hear your feedback on Google Reviews.${reviewLinkPart}`;
+      ? `مرحباً ${clientGreeting}، شكراً لزيارتك. إذا رغبت، يمكنك مشاركة تقييمك الصادق لتجربتك على جوجل.${reviewLinkPart}`
+      : `Hello ${clientNameInput.trim() || 'there'}, thank you for visiting. If you wish, you can share your honest review of your experience on Google.${reviewLinkPart}`;
 
     const whatsappUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(message)}`;
     window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
@@ -243,10 +222,13 @@ export function NewClaimForm({ enabledFeatures, remaining, onSubmitted, googleRe
         invoiceTimestamp: new Date(form.invoiceTimestamp).toISOString(),
         quickTags: enabledFeatures.quick_tags && form.selectedTags.length > 0 ? form.selectedTags : null,
         voiceTranscript: enabledFeatures.voice_notes && form.voiceTranscript ? form.voiceTranscript : null,
-        verificationCode: enabledFeatures.promo_codes && form.verificationCode ? form.verificationCode : null,
+        // verification_code is generated server-side; never supplied by client.
         ocrCapturedName: enabledFeatures.ocr_scanner && form.ocrCapturedName ? form.ocrCapturedName : null,
-        qrScannedAt: enabledFeatures.qr_gateway ? form.qrScannedAt : null,
-        clientPhone: enabledFeatures.whatsapp_link && phoneToSave ? formatPhoneForWhatsApp(phoneToSave) : null,
+        clientConsent: form.clientConsent,
+        clientPhone:
+          enabledFeatures.whatsapp_link && form.clientConsent && phoneToSave
+            ? formatPhoneForWhatsApp(phoneToSave)
+            : null,
         latitude: gps.lat,
         longitude: gps.lng,
         locationZone: gps.zone,
@@ -255,7 +237,7 @@ export function NewClaimForm({ enabledFeatures, remaining, onSubmitted, googleRe
       if (result.success && result.claim) {
         toast.success(t.employee.newClaimForm.toastSuccess);
 
-        if (enabledFeatures.whatsapp_link && phoneToSave.length >= 10) {
+        if (enabledFeatures.whatsapp_link && form.clientConsent && phoneToSave.length >= 10) {
           openWhatsAppChat(phoneToSave, clientNameToSave);
         }
 
@@ -293,7 +275,7 @@ export function NewClaimForm({ enabledFeatures, remaining, onSubmitted, googleRe
         <p className="text-sm text-zinc-500 dark:text-zinc-400">{t.employee.newClaimForm.subtitle}</p>
       </div>
 
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/90 px-3.5 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-800/50">
+      <div aria-live="polite" className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/90 px-3.5 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-800/50">
         <div className="flex items-center gap-2">
           <MapPin className="h-4 w-4 shrink-0 text-orange-500" />
           {gps.status === 'loading' && (
@@ -308,7 +290,7 @@ export function NewClaimForm({ enabledFeatures, remaining, onSubmitted, googleRe
           )}
           {gps.status === 'error' && (
             <span className="font-medium text-rose-500">
-              تعذر تحديد الموقع — يرجى السماح بصلاحية الـ GPS للمتصفح
+              {isAr ? 'تعذر تحديد الموقع — يمكنك المتابعة بدونه' : 'Location unavailable — you can continue without it'}
             </span>
           )}
         </div>
@@ -324,8 +306,10 @@ export function NewClaimForm({ enabledFeatures, remaining, onSubmitted, googleRe
       </div>
 
       <div className="space-y-2">
-        <Label>{t.employee.newClaimForm.clientName}</Label>
+        <Label htmlFor="claim-client-name">{t.employee.newClaimForm.clientName}</Label>
         <Input
+          id="claim-client-name"
+          autoComplete="off"
           value={form.expectedClientName}
           onChange={(e) => setForm((f) => ({ ...f, expectedClientName: e.target.value }))}
           placeholder={t.employee.newClaimForm.clientNamePlaceholder}
@@ -334,16 +318,18 @@ export function NewClaimForm({ enabledFeatures, remaining, onSubmitted, googleRe
 
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-2">
-          <Label>{t.employee.newClaimForm.invoiceNumber}</Label>
+          <Label htmlFor="claim-invoice-number">{t.employee.newClaimForm.invoiceNumber}</Label>
           <Input
+            id="claim-invoice-number"
             value={form.invoiceNumber}
             onChange={(e) => setForm((f) => ({ ...f, invoiceNumber: e.target.value }))}
             placeholder={t.employee.newClaimForm.invoiceNumberPlaceholder}
           />
         </div>
         <div className="space-y-2">
-          <Label>{t.employee.newClaimForm.invoiceTimestamp}</Label>
+          <Label htmlFor="claim-invoice-time">{t.employee.newClaimForm.invoiceTimestamp}</Label>
           <Input
+            id="claim-invoice-time"
             type="datetime-local"
             value={form.invoiceTimestamp}
             onChange={(e) => setForm((f) => ({ ...f, invoiceTimestamp: e.target.value }))}
@@ -400,14 +386,11 @@ export function NewClaimForm({ enabledFeatures, remaining, onSubmitted, googleRe
       )}
 
       {enabledFeatures.promo_codes && (
-        <div className="space-y-2">
-          <Label>{t.employee.newClaimForm.promoCodeLabel}</Label>
-          <Input
-            value={form.verificationCode}
-            onChange={(e) => setForm((f) => ({ ...f, verificationCode: e.target.value }))}
-            placeholder={t.employee.newClaimForm.promoCodePlaceholder}
-          />
-        </div>
+        <p className="rounded-xl border border-zinc-200/80 bg-zinc-50/90 px-3.5 py-2.5 text-[11px] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-800/50 dark:text-zinc-400">
+          {isAr
+            ? 'كود التحقق يُولَّد تلقائيًا من النظام عند إرسال المطالبة، ولا يُدخل يدويًا.'
+            : 'The verification code is generated by the system when the claim is submitted; it is never typed in.'}
+        </p>
       )}
 
       {enabledFeatures.ocr_scanner && (
@@ -433,29 +416,28 @@ export function NewClaimForm({ enabledFeatures, remaining, onSubmitted, googleRe
         </div>
       )}
 
-      {enabledFeatures.qr_gateway && (
+      {enabledFeatures.qr_gateway && googleReviewUrl && (
         <div className="space-y-2">
           <Label>{t.employee.newClaimForm.qrLabel}</Label>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleQrScan}
-            className="w-full gap-2 border-dashed"
-          >
-            <QrCode className="h-4 w-4" />
-            {form.qrScannedAt
-              ? `${t.employee.newClaimForm.qrScannedAt}: ${new Date(form.qrScannedAt).toLocaleTimeString()}`
-              : t.employee.newClaimForm.qrScanButton}
-          </Button>
+          <p className="flex items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+            <QrCode className="h-4 w-4 shrink-0" aria-hidden />
+            <span>
+              {isAr
+                ? 'اعرض رابط التقييم على العميل من صفحة الفرع؛ مسح QR ليس وسيلة تحقق من المطالبة.'
+                : 'Show the review link to the client from the branch page; a QR scan is not claim verification.'}
+            </span>
+          </p>
         </div>
       )}
 
       {enabledFeatures.whatsapp_link && (
         <div className="space-y-2">
-          <Label>{t.employee.newClaimForm.whatsappLabel}</Label>
+          <Label htmlFor="claim-client-phone">{t.employee.newClaimForm.whatsappLabel}</Label>
           <div className="flex gap-2">
             <Input
+              id="claim-client-phone"
               type="tel"
+              autoComplete="off"
               value={form.clientPhone}
               onChange={(e) => setForm((f) => ({ ...f, clientPhone: e.target.value }))}
               placeholder="01012345678"
@@ -464,17 +446,31 @@ export function NewClaimForm({ enabledFeatures, remaining, onSubmitted, googleRe
             <Button
               type="button"
               onClick={() => openWhatsAppChat(form.clientPhone, form.expectedClientName)}
-              disabled={form.clientPhone.trim().length < 10}
+              disabled={!form.clientConsent || form.clientPhone.trim().length < 10}
               className="shrink-0 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700"
             >
               <MessageCircle className="h-4 w-4" />
               <span>{isAr ? 'إرسال واتساب' : 'WhatsApp'}</span>
             </Button>
           </div>
+          <label htmlFor="claim-client-consent" className="flex cursor-pointer items-start gap-2 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
+            <input
+              id="claim-client-consent"
+              type="checkbox"
+              checked={form.clientConsent}
+              onChange={(e) => setForm((f) => ({ ...f, clientConsent: e.target.checked }))}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-600"
+            />
+            <span>
+              {isAr
+                ? 'وافق العميل صراحة على التواصل معه عبر واتساب وإرسال رابط التقييم.'
+                : 'The client explicitly agreed to be contacted on WhatsApp with the review link.'}
+            </span>
+          </label>
           <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
             {isAr
-              ? 'اكتب رقم العميل (حتى بدون +20) واضغط "إرسال واتساب" لفتح المحادثة برسالة التقييم جاهزة فوراً.'
-              : 'Enter customer phone to send a direct WhatsApp review invitation.'}
+              ? 'لن يُحفظ الرقم ولن تُفتح محادثة واتساب دون موافقة العميل. الموقع يُحفظ بدقة مخفضة (نحو كيلومتر) فقط.'
+              : 'The number is not saved and no WhatsApp chat opens without client consent. Location is stored at reduced (~1 km) precision only.'}
           </p>
         </div>
       )}

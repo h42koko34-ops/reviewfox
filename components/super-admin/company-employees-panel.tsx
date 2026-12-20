@@ -21,6 +21,7 @@ export function CompanyEmployeesPanel({ companyId }: { companyId: string }) {
 
   useEffect(() => {
     let active = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing from an external system (DOM/localStorage/geolocation/fetch)
     setIsLoading(true);
     getCompanyEmployees(companyId).then((result) => {
       if (!active) return;

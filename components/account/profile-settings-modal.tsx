@@ -1,7 +1,7 @@
 // File: components/account/profile-settings-modal.tsx
 'use client';
 
-import { useEffect, useState, useTransition } from 'react';
+import { useEffect, useState, useSyncExternalStore, useTransition } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
@@ -32,7 +32,7 @@ export function ProfileSettingsModal({ profile: initialProfile }: Props) {
   const router = useRouter();
   const [profile, setProfile] = useState<Profile | null>(initialProfile ?? null);
   const [open, setOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(() => () => {}, () => true, () => false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteConfirmationText, setDeleteConfirmationText] = useState('');
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -45,22 +45,30 @@ export function ProfileSettingsModal({ profile: initialProfile }: Props) {
   const [promoCode, setPromoCode] = useState('');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
+
+
+  // Sync form fields when the profile identity changes (render-adjust pattern).
+  const [syncedProfileId, setSyncedProfileId] = useState<string | null>(null);
+  if (profile && profile.id !== syncedProfileId) {
+    setSyncedProfileId(profile.id);
+    setFullName(profile.full_name ?? '');
+    setEmail(profile.email ?? '');
+    setPhone(profile.phone ?? '');
+    setDeskNumber(profile.desk_number ?? '');
+    setPromoCode(profile.employee_promo_code ?? '');
+    setAvatarUrl(profile.avatar_url ?? null);
+  }
 
   useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  useEffect(() => {
-    if (initialProfile) {
-      setProfile(initialProfile);
-      return;
-    }
+    if (initialProfile) return;
     const supabase = createClient();
     supabase.auth.getUser().then(({ data: { user } }) => {
       if (!user) return;
       supabase
         .from('profiles')
-        .select('*')
+        .select('id, company_id, role, full_name, email, phone, avatar_url, preferred_lang, employee_promo_code, desk_number, points, fraud_warnings, is_active, created_at')
         .eq('id', user.id)
         .single()
         .then(({ data }) => {
@@ -69,44 +77,48 @@ export function ProfileSettingsModal({ profile: initialProfile }: Props) {
     });
   }, [initialProfile]);
 
-  useEffect(() => {
-    if (!profile) return;
-    setFullName(profile.full_name ?? '');
-    setEmail(profile.email ?? '');
-    setPhone(profile.phone ?? '');
-    setDeskNumber(profile.desk_number ?? '');
-    setPromoCode(profile.employee_promo_code ?? '');
-    setAvatarUrl(profile.avatar_url ?? null);
-  }, [profile]);
-
   if (!profile) return null;
 
   async function handleAvatarUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file || !profile) return;
 
-    if (file.size > 3 * 1024 * 1024) {
+    const MAX_BYTES = 3 * 1024 * 1024;
+    if (file.size > MAX_BYTES) {
       toast.error('حجم الصورة يجب أن يكون أقل من 3 ميجابايت');
+      return;
+    }
+    // Verify content by magic bytes; the file name/MIME from the client is
+    // not trusted. Only PNG/JPEG/WebP are accepted (no SVG: script risk).
+    const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+    const isPng = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
+    const isJpeg = head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+    const isWebp =
+      head[0] === 0x52 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x46 &&
+      head[8] === 0x57 && head[9] === 0x45 && head[10] === 0x42 && head[11] === 0x50;
+    const ext = isPng ? 'png' : isJpeg ? 'jpg' : isWebp ? 'webp' : null;
+    if (!ext) {
+      toast.error('نوع الصورة غير مدعوم — استخدم PNG أو JPEG أو WebP');
       return;
     }
 
     setUploadingAvatar(true);
     try {
       const supabase = createClient();
-      const ext = file.name.split('.').pop() || 'png';
-      const filePath = `${profile.id}-${Date.now()}.${ext}`;
-
+      // Per-user folder prefix so storage policies can scope writes to owner.
+      const filePath = `${profile.id}/avatar-${Date.now()}.${ext}`;
       const { error: uploadError } = await supabase.storage
         .from('avatars')
-        .upload(filePath, file, { upsert: true });
-
+        .upload(filePath, file, {
+          upsert: true,
+          contentType: ext === 'jpg' ? 'image/jpeg' : `image/${ext}`,
+        });
       if (uploadError) throw uploadError;
-
       const { data: publicUrlData } = supabase.storage.from('avatars').getPublicUrl(filePath);
       setAvatarUrl(publicUrlData.publicUrl);
       toast.success('تم رفع الصورة بنجاح، اضغط حفظ لتأكيد التغييرات');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'تعذر رفع الصورة');
+    } catch {
+      toast.error('تعذر رفع الصورة، حاول مرة أخرى');
     } finally {
       setUploadingAvatar(false);
     }
@@ -118,15 +130,19 @@ export function ProfileSettingsModal({ profile: initialProfile }: Props) {
       return;
     }
 
+    const emailChanged = email.trim().toLowerCase() !== (profile?.email ?? '').toLowerCase();
+    if ((emailChanged || newPassword) && !currentPassword) {
+      toast.error('أدخل كلمة المرور الحالية لتأكيد تغيير البريد أو كلمة المرور');
+      return;
+    }
     startTransition(async () => {
       const result = await updateMyAccountAction({
         fullName,
         email,
         phone,
-        deskNumber,
-        promoCode,
         avatarUrl,
         newPassword: newPassword || undefined,
+        currentPassword: currentPassword || undefined,
       });
 
       if (result.success) {
@@ -137,14 +153,13 @@ export function ProfileSettingsModal({ profile: initialProfile }: Props) {
                 full_name: fullName.trim(),
                 email: email.trim(),
                 phone: phone.trim() || null,
-                desk_number: deskNumber.trim() || null,
-                employee_promo_code: promoCode.trim() || null,
                 avatar_url: avatarUrl,
               }
             : prev
         );
         toast.success('تم تحديث بيانات حسابك بنجاح');
         setNewPassword('');
+        setCurrentPassword('');
         setOpen(false);
         router.refresh();
       } else {
@@ -155,7 +170,7 @@ export function ProfileSettingsModal({ profile: initialProfile }: Props) {
 
   function handleDeleteAccount() {
     startTransition(async () => {
-      const result = await deleteMyAccountAction();
+      const result = await deleteMyAccountAction(deletePassword);
       if (result.success) {
         toast.success('تم حذف الحساب نهائياً');
         router.push('/login');
@@ -232,7 +247,7 @@ export function ProfileSettingsModal({ profile: initialProfile }: Props) {
                     )}
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/png,image/jpeg,image/webp" aria-label="رفع صورة شخصية"
                       onChange={handleAvatarUpload}
                       disabled={uploadingAvatar}
                       className="hidden"
@@ -290,14 +305,16 @@ export function ProfileSettingsModal({ profile: initialProfile }: Props) {
                 </div>
 
                 {profile.role === 'employee' && (
+                  <>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1.5">
                       <Label className="text-xs font-bold text-zinc-200">رقم المكتب / القسم (اختياري)</Label>
                       <Input
                         value={deskNumber}
-                        onChange={(e) => setDeskNumber(e.target.value)}
-                        placeholder="مثال: فرع مدينة نصر / كاشير 2"
-                        className="bg-zinc-900 border-white/15 text-white"
+                        readOnly
+                        disabled
+                        aria-describedby="desk-promo-note"
+                        className="bg-zinc-900 border-white/15 text-white opacity-70"
                       />
                     </div>
                     <div className="space-y-1.5">
@@ -305,25 +322,48 @@ export function ProfileSettingsModal({ profile: initialProfile }: Props) {
                       <Input
                         dir="ltr"
                         value={promoCode}
-                        onChange={(e) => setPromoCode(e.target.value)}
-                        placeholder="AHMED10"
-                        className="bg-zinc-900 border-white/15 text-white"
+                        readOnly
+                        disabled
+                        aria-describedby="desk-promo-note"
+                        className="bg-zinc-900 border-white/15 text-white opacity-70"
                       />
                     </div>
                   </div>
+                  <p id="desk-promo-note" className="text-[11px] text-zinc-400">
+                    رقم المكتب وكود الموظف تحددهما إدارة الشركة ولا يمكن تعديلهما من هنا.
+                  </p>
+                  </>
                 )}
 
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-bold text-zinc-200 flex items-center gap-1.5">
+                  <Label htmlFor="profile-current-password" className="text-xs font-bold text-zinc-200 flex items-center gap-1.5">
+                    <Lock className="h-3.5 w-3.5 text-zinc-400" />
+                    <span>كلمة المرور الحالية (مطلوبة عند تغيير البريد أو كلمة المرور)</span>
+                  </Label>
+                  <Input
+                    id="profile-current-password"
+                    dir="ltr"
+                    type="password"
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    className="bg-zinc-900 border-white/15 text-white"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="profile-new-password" className="text-xs font-bold text-zinc-200 flex items-center gap-1.5">
                     <Lock className="h-3.5 w-3.5 text-zinc-400" />
                     <span>تغيير كلمة المرور (اتركها فارغة إذا لا تريد تغييرها)</span>
                   </Label>
                   <Input
+                    id="profile-new-password"
                     dir="ltr"
                     type="password"
+                    autoComplete="new-password"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="•••••••• (8 أحرف على الأقل)"
+                    placeholder="•••••••• (10 أحرف على الأقل)"
                     className="bg-zinc-900 border-white/15 text-white"
                   />
                 </div>
@@ -360,6 +400,16 @@ export function ProfileSettingsModal({ profile: initialProfile }: Props) {
                       <strong className="text-rose-400">DELETE</strong> بالأسفل:
                     </p>
                     <Input
+                      dir="ltr"
+                      type="password"
+                      autoComplete="current-password"
+                      aria-label="كلمة المرور الحالية لتأكيد الحذف"
+                      placeholder="كلمة المرور الحالية"
+                      value={deletePassword}
+                      onChange={(e) => setDeletePassword(e.target.value)}
+                      className="bg-zinc-900 border-white/15 text-white text-xs"
+                    />
+                    <Input
                       value={deleteConfirmationText}
                       onChange={(e) => setDeleteConfirmationText(e.target.value)}
                       placeholder="اكتب حذف أو DELETE"
@@ -383,6 +433,7 @@ export function ProfileSettingsModal({ profile: initialProfile }: Props) {
                         size="sm"
                         disabled={
                           isPending ||
+                          !deletePassword ||
                           (deleteConfirmationText.trim() !== 'حذف' &&
                             deleteConfirmationText.trim().toUpperCase() !== 'DELETE')
                         }

@@ -1,61 +1,74 @@
 // File: app/api/google/connect/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { requireProfile } from '@/lib/server/auth';
+import { sanitizeReturnTo, signOAuthState } from '@/lib/security/crypto';
+import { isUuid } from '@/lib/security/validation';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
-  const searchParams = request.nextUrl.searchParams;
-  const companyId = searchParams.get('companyId');
-  const rawReturnTo = searchParams.get('returnTo') || '/dashboard';
-
-  // حماية من ثغرة Open Redirect: التأكد من أن الرابط داخلي فقط
-  const returnTo = rawReturnTo.startsWith('/') && !rawReturnTo.startsWith('//') 
-    ? rawReturnTo 
-    : '/dashboard';
-
-  if (!companyId) {
-    return NextResponse.json({ error: 'Company ID is required' }, { status: 400 });
+  const companyId = request.nextUrl.searchParams.get('companyId');
+  const returnTo = sanitizeReturnTo(request.nextUrl.searchParams.get('returnTo'));
+  if (!isUuid(companyId)) {
+    return NextResponse.json({ error: 'Invalid company.' }, { status: 400 });
   }
 
-  // التحقق الأمني: التأكد من أن المستخدم مسجل دخول ويملك صلاحية على هذه الشركة
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-
-  if (!user) {
-    return NextResponse.redirect(new URL('/login', request.url));
+  let ctx;
+  try {
+    // getUser-verified identity + active user/company enforced server-side.
+    ctx = await requireProfile(['super_admin', 'company_admin']);
+  } catch (err) {
+    const code = err instanceof Error ? err.message : '';
+    if (code === 'UNAUTHENTICATED') {
+      return NextResponse.redirect(new URL('/login', request.url));
+    }
+    return NextResponse.json({ error: 'Forbidden.' }, { status: 403 });
   }
+  const { user, profile, adminClient } = ctx;
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role, company_id')
-    .eq('id', user.id)
-    .single();
-
-  const isAuthorized =
-    profile?.role === 'super_admin' ||
-    (profile?.role === 'company_admin' && profile?.company_id === companyId);
-
-  if (!isAuthorized) {
-    return NextResponse.json({ error: 'Forbidden: Unauthorized company access' }, { status: 403 });
+  // A company_admin may only connect their own company; a super_admin may
+  // connect any existing company.
+  if (profile.role === 'company_admin' && profile.company_id !== companyId) {
+    return NextResponse.json({ error: 'Forbidden.' }, { status: 403 });
+  }
+  const { data: company } = await adminClient
+    .from('companies')
+    .select('id, status')
+    .eq('id', companyId)
+    .maybeSingle();
+  if (!company) return NextResponse.json({ error: 'Company not found.' }, { status: 404 });
+  if (profile.role !== 'super_admin' && company.status !== 'active') {
+    return NextResponse.json({ error: 'Forbidden.' }, { status: 403 });
   }
 
   const clientId = process.env.GOOGLE_CLIENT_ID;
-  const redirectUri = `${process.env.NEXT_PUBLIC_APP_URL}/api/google/callback`;
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL;
+  if (!clientId || !appUrl) {
+    console.error('[ReviewFox][google/connect] Google OAuth is not configured.');
+    return NextResponse.json({ error: 'Google connection is not configured.' }, { status: 500 });
+  }
 
-  const scopes = [
-    'https://www.googleapis.com/auth/business.manage',
-    'https://www.googleapis.com/auth/userinfo.email',
-  ].join(' ');
-
-  const statePayload = JSON.stringify({ companyId, returnTo, userId: user.id });
+  let state: string;
+  try {
+    // Short-lived HMAC-signed state bound to this user + company. Unsigned
+    // or legacy state formats are rejected by the callback.
+    state = signOAuthState({ companyId, userId: user.id, returnTo }, 600);
+  } catch {
+    console.error('[ReviewFox][google/connect] OAUTH_STATE_SECRET is not configured.');
+    return NextResponse.json({ error: 'Google connection is not configured.' }, { status: 500 });
+  }
 
   const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-  authUrl.searchParams.set('client_id', clientId!);
-  authUrl.searchParams.set('redirect_uri', redirectUri);
+  authUrl.searchParams.set('client_id', clientId);
+  authUrl.searchParams.set('redirect_uri', `${appUrl.replace(/\/$/, '')}/api/google/callback`);
   authUrl.searchParams.set('response_type', 'code');
-  authUrl.searchParams.set('scope', scopes);
+  authUrl.searchParams.set(
+    'scope',
+    ['https://www.googleapis.com/auth/business.manage', 'https://www.googleapis.com/auth/userinfo.email'].join(' '),
+  );
   authUrl.searchParams.set('access_type', 'offline');
   authUrl.searchParams.set('prompt', 'consent');
-  authUrl.searchParams.set('state', statePayload);
-
+  authUrl.searchParams.set('state', state);
   return NextResponse.redirect(authUrl.toString());
 }

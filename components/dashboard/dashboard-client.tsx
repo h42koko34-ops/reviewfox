@@ -15,11 +15,8 @@ import { FraudCenterPanel } from '@/components/dashboard/fraud-center-panel';
 import { PayrollPanel } from '@/components/dashboard/payroll-panel';
 import { ProfileSettingsModal } from '@/components/account/profile-settings-modal';
 
-export type CompanyWithGoogle = Company & {
-  google_connected_email?: string | null;
-  google_refresh_token?: string | null;
-  google_connected_at?: string | null;
-};
+// Safe company shape only: secret/token columns never reach the client.
+export type CompanyWithGoogle = Company;
 
 interface DashboardClientProps {
   company: CompanyWithGoogle;
@@ -59,7 +56,7 @@ export function DashboardClient({ company, employees, claims }: DashboardClientP
   const matchedClaims: PreClaim[] = claims.filter((c) => c.status === 'matched');
 
   const connectedEmail = company.google_connected_email;
-  const isGoogleConnected = Boolean(connectedEmail || company.google_refresh_token);
+  const isGoogleConnected = Boolean(connectedEmail);
 
   return (
     <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6">

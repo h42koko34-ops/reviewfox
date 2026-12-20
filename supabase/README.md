@@ -1,64 +1,244 @@
-# Supabase schema & migrations
+# Supabase schema, migrations وstaging
 
-> **تحذير:** الـ schema الحي الحالي غير معروف وقت كتابة هذه الـ migrations
-> (لم تكن هناك صلاحية قراءة لمشروع Supabase). الملفات هنا إضافية وidempotent
-> قدر الإمكان، لكنها **تحتاج مراجعة جدولًا جدولًا مقابل الـ schema الحقيقي**
-> وتجربة على نسخة staging قبل التطبيق على الإنتاج. لا تطبّقها مباشرة على الحي.
+> الحالة: الـ migration دي اتصلّحت محليًا بعد فحص إنتاج **قراءة فقط** في
+> 20 ديسمبر 2026. لم تُطبق على staging أو الإنتاج في هذه المهمة، ولم تُرفع
+> إلى GitHub. طبّقها على staging الفارغ أولًا، واختبر، وبعدها قرر الإنتاج.
 
-## الترتيب
+## ملف SQL الوحيد وترتيبه
 
-1. `migrations/20261220000000_reviewfox_security.sql` — الجداول الأساسية إن
-   غابت، أعمدة جديدة (`google_connected_email/at`، `timezone` افتراضي
-   `Africa/Cairo`، `webhook_secret_hash`، `client_consent`،
-   `matched_at/decided_by/decided_at/reward_amount_snapshot`)، جداول
-   `company_locations` و`point_grants` و`audit_logs` و`rate_limits`
-   (تُستخدم أيضًا كعدّاد OCR يومي بمفاتيح مثل `ocr:<profile_id>:<date>`،
-   فلا حاجة لجدول `ocr_usage` منفصل)، قيود قيم وتفرّد، RLS وسياسات محافظة،
-   وRPCs: `transition_claim_status` و`check_rate_limit` و`get_company_leaderboard`.
+1. `migrations/20261220000000_reviewfox_security.sql`
 
-## قبل التطبيق
+الملف مصمم ليعمل في حالتين داخل transaction واحدة:
 
-- خذ نسخة احتياطية / جرّب على staging بنفس البيانات تقريبًا.
-- تحقق من أنواع الأعمدة الحالية (خصوصًا `reward_per_review` و`rating` و`quick_tags`)
-  ومن أي policies قائمة قد تتعارض أو تكون أوسع من السياسات هنا — الـ migration
-  لا يحذف policies بأسماء غير معروفة، فاحذف يدويًا أي policy قديمة تسمح
-  لـ `anon` أو تتجاوز عزل الشركات.
-- تحقق أن البيانات الحالية لا تنتهك القيود الجديدة (قيم سالبة، rating خارج
-  1–5، تكرار promo/desk داخل الشركة، تكرار `google_review_id` أو رقم فاتورة
-  داخل الشركة). أصلح البيانات أولًا؛ فشل إنشاء unique index يعني وجود تكرار حقيقي.
-- راجع bucket الـ `avatars`: حد حجم، `allowed_mime_types`
-  (`image/png`, `image/jpeg`, `image/webp`)، وسياسات storage تسمح بالكتابة
-  فقط تحت بادئة `<auth.uid()>/`. الـ migration لا يغيّر storage لجهل الإعداد الحالي.
+- **staging فارغ:** ينشئ enums الإنتاج
+  (`claim_status`, `company_status`, `lang_code`, `user_role`)، والجداول
+  الأربعة الأساسية بأنواع/defaults/FKs/checks/indexes متوافقة مع الإنتاج،
+  ثم الجداول والوظائف والسياسات الجديدة.
+- **إنتاج قائم:** يضيف الأعمدة والجداول الناقصة، ويستبدل policies وtriggers
+  الجداول الأساسية الأربعة بالمجموعة المراجعة. الاستبدال مقصود لأن سياسات
+  الإنتاج كانت تسمح لأي عضو شركة، بما فيه الموظف، بقراءة
+  `webhook_secret` و`google_refresh_token` وتعديل شركته، ولأن trigger
+  المكافأة القديم `reward_employee_on_match` كان سيضاعف النقاط والتحذيرات
+  مع `transition_claim_status()`.
 
-## ترحيل الأسرار (بعد التطبيق، قبل إعلان الانتهاء)
+نقاط توافق مهمة:
 
-1. **Webhook secret:** لكل شركة عندها `webhook_secret` نصي، احسب
-   `webhook_secret_hash = sha256(secret)` (hex) واكتبه، ثم ولّد سرًا جديدًا
-   لكل شركة عبر الواجهة (يُعرض مرة واحدة) لأن الأسرار القديمة وصلت لمتصفحات.
-   بعد التأكد أن الكود لا يقرأ العمود النصي، احذفه في migration لاحقة:
+- `profiles.employee_promo_code` هو الاسم الصحيح، مع unique index جزئي
+  داخل الشركة على `lower(btrim(employee_promo_code))`، ومثله `desk_number`.
+- `profiles.full_name` و`profiles.email` ‏NOT NULL، والإيميل unique،
+  و`chk_profile_role_company` يفرض super_admin بلا شركة وغيره بشركة.
+- `pre_claims.expected_client_name` و`invoice_number` ‏NOT NULL، مع
+  unique على `(company_id, invoice_number)`.
+- `actual_reviews.rating` ‏integer من 1 إلى 5، و`ai_confidence` ‏integer
+  من 0 إلى 100. الواجهة تعرضه كما هو ولا تضربه في 100.
+- `actual_reviews.content_hash` له unique index جزئي داخل الشركة، وtrigger
+  يملؤه عند الإدراج لو كان null. لا يعيد حساب hash قديم عند التحديث حتى لا
+  يكسر توافق بيانات الإنتاج.
+- defaults الإنتاج: `default_lang='en'`، `preferred_lang='en'`، كل
+  `enabled_features` ‏false، و`admin_permissions` هي
+  `can_add_employees=true`, `can_export_excel=false`,
+  `can_approve_needs_review=false`, `can_edit_reward_amount=true`,
+  `can_view_ai_reasoning=true`.
+- `get_company_leaderboard()` في الإنتاج كانت ترجع `jsonb`؛ الـ migration
+  تعمل `DROP FUNCTION` ثم تنشئها table-returning كما يتوقع الكود.
+- `get_my_today_claims_count()` وحد المطالبات اليومي يستخدمان timezone
+  الشركة، والافتراضي `Africa/Cairo` لو القيمة غائبة/غير صالحة.
+- لا يوجد trigger على `auth.users`. أول super_admin يحتاج bootstrap يدوي
+  بعد إنشاء auth user، كما هو موضح تحت.
+
+## مصدر الحقيقة للنقاط والتحذيرات
+
+- `transition_claim_status()` هي الطريق الوحيد لتغيير حالة مطالبة.
+  trigger guard يرفض أي تحديث status مباشر، وحتى من service role، ما لم
+  يكن داخل RPC. الكود لا يحتوي fallback تحديث مباشر؛ لو RPC غير موجودة
+  يفشل مغلقًا بدل منح نقاط مزدوجة.
+- `point_grants` و`fraud_warning_grants` سجلان idempotent بمفتاح فريد لكل
+  claim. القبول يمنح نقطة مرة واحدة، ورفض matched يحذف grant وينقّص مرة
+  واحدة، وfraud_flagged يضيف تحذيرًا مرة واحدة.
+- عند التطبيق على الإنتاج، الـ migration تعمل backfill للـ grants للمطالبات
+  الحالية `matched` و`fraud_flagged` **من غير تغيير العدادات**، لأن trigger
+  القديم سبق ومنحها. تحذيرات تاريخية لمطالبات خرجت من fraud_flagged قبل
+  وجود audit log لا يمكن استنتاجها وتحتاج قرار تسوية يدوي لو لزم.
+- حذف claim عندها point grant ينقّص نقطة الموظف مرة واحدة. لا تحذف
+  `point_grants` أو `fraud_warning_grants` أو `audit_logs` بعد بدء استخدامها
+  إلا بقرار تسوية موثق.
+
+## RLS والصلاحيات وStorage
+
+- كل policies الجديدة `TO authenticated`؛ `anon` بلا صلاحيات جداول.
+- authenticated له SELECT فقط وعلى أعمدة آمنة. لا يقرأ أي سر شركة:
+  `google_refresh_token`, `whatsapp_access_token`,
+  `whatsapp_phone_number_id`, `webhook_secret`, `webhook_secret_hash`,
+  `google_location_name`.
+- الموظف يرى profile نفسه ومطالباته وgrants الخاصة به، ولا يرى profiles
+  زملائه أو actual_reviews. مدير الشركة يرى شركته. super_admin يرى الكل.
+- الكتابات من التطبيق عبر server actions/service role بعد تحقق الهوية
+  والدور والشركة. triggers حماية الحقول تمنع authenticated من تغيير حقول
+  حساسة حتى لو مُنحت صلاحيات أوسع لاحقًا.
+- bucket ‏`avatars` عام للقراءة لأن الكود يستخدم `getPublicUrl`، لكن
+  insert/update/delete للمالك فقط تحت مسار `<auth.uid()>/...`، بحد
+  3 MiB وأنواع `image/png`, `image/jpeg`, `image/webp` فقط.
+
+## قبل تطبيق الإنتاج: preflight إلزامي
+
+1. خذ backup/snapshot قابل للاستعادة، وجرّب staging كاملًا أولًا.
+2. افحص تكرارات قد تمنع unique indexes، وأصلح البيانات لا القيود:
+
+```sql
+select company_id, lower(btrim(employee_promo_code)) as code, count(*)
+from public.profiles
+where employee_promo_code is not null and btrim(employee_promo_code) <> ''
+group by 1,2 having count(*) > 1;
+
+select company_id, lower(btrim(desk_number)) as desk, count(*)
+from public.profiles
+where desk_number is not null and btrim(desk_number) <> ''
+group by 1,2 having count(*) > 1;
+
+select company_id, google_review_id, count(*)
+from public.actual_reviews
+where google_review_id is not null
+group by 1,2 having count(*) > 1;
+```
+
+3. راجع أي policies/triggers مخصصة غير معروفة على الجداول الأربعة؛
+   الـ migration ستحذفها وتستبدلها بالمجموعة الموثقة هنا.
+4. قيود جديدة كثيرة أُضيفت `NOT VALID` حتى لا تفشل على بيانات قديمة، لكنها
+   تفرض على الكتابات الجديدة. بعد تنظيف البيانات، تحقق منها يدويًا بـ
+   `ALTER TABLE ... VALIDATE CONSTRAINT ...` لكل قيد.
+5. لا تنشر كود التطبيق قبل migration الإنتاج؛ انتقالات المطالبات ستفشل
+   مغلقة لو RPC غير موجودة، وهذا مقصود لمنع الازدواج.
+
+## خطة staging الدقيقة
+
+### 1) تجهيز المشروع والبيئة
+
+1. استخدم مشروع `ReviewFox-Staging` المنفصل، في نفس منطقة الإنتاج
+   `eu-west-1` إن أمكن. لا تستخدم مفاتيح أو بيانات إنتاج.
+2. في بيئة التطبيق التجريبية فقط، اضبط متغيرات `.env.example` بقيم staging:
+   Supabase URL/anon/service role الخاصة بـ staging، ومفاتيح تشفير/OAuth/
+   cron/Gemini تجريبية أو منفصلة. لا تضع أي قيمة حقيقية في Git أو الشات.
+3. افتح SQL Editor في staging، والصق ملف
+   `migrations/20261220000000_reviewfox_security.sql` كاملًا، وشغّله مرة
+   واحدة. راجع أي خطأ ولا تتجاوزه بحذف أجزاء من الملف.
+4. شغّل الملف مرة ثانية على staging للتحقق من idempotency؛ يجب أن ينجح
+   من غير مضاعفة grants أو كسر policies/triggers. ملحوظة: إعادة التشغيل
+   تستبدل policies/triggers بالمجموعة نفسها.
+5. تحقق أن الجداول التسعة موجودة:
+   `companies`, `profiles`, `pre_claims`, `actual_reviews`,
+   `company_locations`, `point_grants`, `fraud_warning_grants`,
+   `audit_logs`, `rate_limits`.
+   وتحقق أن bucket ‏`avatars` موجود بحد الحجم والأنواع أعلاه.
+
+### 2) إنشاء auth users وbootstrap super_admin
+
+أنشئ من Supabase Auth في staging ثلاثة مستخدمين تجريبيين بإيميلات تملكها
+أو إيميلات اختبار واضحة، واحفظ كلمات السر خارج Git:
+
+- super admin تجريبي
+- company admin تجريبي
+- employee تجريبي
+
+لا يوجد trigger ينشئ profile تلقائيًا. بعد إنشاء super admin في Auth، انسخ
+UUID الخاص به من Dashboard وشغّل في SQL Editor مع استبدال القيم التجريبية:
+
+```sql
+insert into public.profiles (id, company_id, role, full_name, email, preferred_lang)
+values (
+  '<SUPER_ADMIN_AUTH_USER_UUID>',
+  null,
+  'super_admin',
+  'Staging Super Admin',
+  '<SUPER_ADMIN_EMAIL>',
+  'en'
+)
+on conflict (id) do update set
+  company_id = null,
+  role = 'super_admin',
+  full_name = excluded.full_name,
+  email = excluded.email;
+```
+
+بعدها سجّل دخول كـ super_admin في التطبيق التجريبي وأنشئ شركة staging من
+الواجهة، ثم أنشئ company admin وemployee من الواجهة حتى تختبر التدفق
+الحقيقي. لو أنشأت auth users يدويًا مسبقًا، لا تعيد استخدام نفس الإيميلات
+في إنشاء الواجهة؛ إما احذف التجريبيين أو أنشئ profiles يدويًا بشركة واحدة
+مع الالتزام بـ `chk_profile_role_company`.
+
+بيانات تجريبية مقترحة:
+
+- شركة: `ReviewFox Staging Company`، timezone ‏`Africa/Cairo`، مكافأة
+  `25`، حد موظفين `5`، حد مطالبات يومي `2`.
+- فعّل ميزات الاختبار واحدة واحدة، وابدأ بـ promo/OCR/QR/WhatsApp مقفولة.
+- employee له `employee_promo_code='STAGE-EMP-1'` و`desk_number='D1'`
+  من إعدادات الإدارة، وتأكد أن الموظف لا يستطيع تعديلهما.
+- مطالبات: pending واحدة، needs_review واحدة، وmatched عبر RPC فقط.
+  لا تُدخل claim بحالة غير pending مباشرة؛ guard سيرفضها.
+
+### 3) اختبارات قبول staging
+
+**RLS والأسرار**
+
+- anon: لا SELECT على أي جدول public.
+- employee: يقرأ شركته بالأعمدة الآمنة فقط؛ محاولة select لأي عمود سر
+  تفشل. لا يقرأ profiles زملائه ولا actual_reviews ولا audit_logs.
+- employee: لا insert/update/delete مباشر على companies/profiles/claims.
+- company_admin: يرى شركته فقط، ولا يرى شركة ثانية تجريبية إن أنشأتها.
+- super_admin: يرى الكل، لكن أعمدة الأسرار ما زالت غير ممنوحة لـ
+  authenticated؛ إدارة الأسرار عبر server actions فقط.
+
+**النقاط والحالات**
+
+- pending -> matched مرتين: نقطة واحدة وgrant واحد فقط.
+- matched -> rejected مرتين: خصم واحد فقط، والثانية invalid/idempotent
+  بلا خصم إضافي.
+- pending -> fraud_flagged: تحذير واحد وwarning grant واحد.
+- تحديث `pre_claims.status` مباشرة بـ SQL كمستخدم عادي أو service role
+  خارج RPC يفشل بسبب guard.
+- إدخال claim بحالة matched مباشرة يفشل.
+- حذف matched claim تجريبية ينقّص نقطة واحدة.
+- company_admin بلا `can_approve_needs_review` لا يوافق على
+  needs_review/fraud_flagged؛ وبعد تفعيلها يوافق مرة واحدة.
+
+**الحدود والعدادات**
+
+- إضافة موظفين حتى `max_employees` ثم واحد إضافي يفشل، و
+  `current_employees_count` يطابق العدد الفعلي بعد إضافة/حذف/تغيير دور.
+- إنشاء مطالبات حتى الحد اليومي ثم واحدة إضافية تفشل برسالة daily limit،
+  مع ضبط timezone الشركة على `Africa/Cairo`.
+- تكرار invoice داخل الشركة يفشل، وتكرار promo/desk داخل الشركة يفشل،
+  ونفس الكود في شركة أخرى مسموح.
+- إدخال review من غير `content_hash` يملؤه، وتكرار نفس المحتوى داخل
+  الشركة يفشل بالـ unique index، و`ai_confidence=101` أو `rating=6` يفشل.
+
+**الرواتب وStorage وleaderboard**
+
+- `get_company_leaderboard()` كموظف ترجع موظفي شركته فقط كصفوف، لا jsonb
+  ولا إيميلات/هواتف.
+- تقرير الرواتب لشهر staging يحسب matched claims بقيمة snapshot، ولا
+  يحسب rejected بعد matched.
+- رفع avatar PNG/JPEG/WebP أقل من 3 MiB تحت مسار المستخدم ينجح، ورفع SVG
+  أو ملف أكبر أو مسار مستخدم آخر يفشل. حذف avatar مالكها ينجح، وحذف
+  avatar مستخدم آخر يفشل. رابط القراءة العام يعمل.
+
+## ترحيل الأسرار بعد staging وقبل إعلان النشر
+
+1. **Webhook:** لكل شركة عندها `webhook_secret` نصي، احسب
+   `webhook_secret_hash = sha256(secret)` بصيغة hex واكتبه، ثم ولّد سرًا
+   جديدًا لكل شركة عبر الواجهة لأن القديم وصل لمتصفحات. بعد التأكد أن
+   الكود لا يقرأ العمود النصي، احذفه في migration لاحقة منفصلة:
    `alter table public.companies drop column webhook_secret;`
-2. **Google / WhatsApp tokens:** الأعمدة `google_refresh_token` و
-   `whatsapp_access_token` تبقى بنفس الاسم لكن قيمها يجب أن تصبح
-   `enc:v1:...` (تشفير AES-256-GCM بمفتاح `SECRET_ENCRYPTION_KEY` خارج قاعدة
-   البيانات، انظر `lib/security/crypto.ts`). القيم النصية القديمة تُقرأ مؤقتًا
-   للتوافق، لكن يجب تشفيرها أو إعادة ربط الحسابات وتدوير التوكنات لأنها
-   سبق أن وصلت لمتصفحات.
-3. دوّر أي سر آخر سبق ظهوره في الواجهة، وحدّث متغيرات البيئة (انظر `.env.example`).
+2. **Google/WhatsApp:** قيم `google_refresh_token` و
+   `whatsapp_access_token` يجب أن تصبح `enc:v1:...` بمفتاح
+   `SECRET_ENCRYPTION_KEY` خارج قاعدة البيانات. القديم النصي يُقرأ مؤقتًا
+   للتوافق، لكن يجب تشفيره أو إعادة الربط وتدوير التوكنات.
+3. دوّر أي سر آخر ظهر في الواجهة، وحدّث متغيرات البيئة من `.env.example`
+   من غير وضع قيم في Git.
 
-## التحقق بعد التطبيق
+## rollback
 
-- كمستخدم `anon`: لا قراءة لأي جدول.
-- كموظف: يرى شركته فقط، ولا يستطيع قراءة أعمدة الأسرار في `companies`
-  (ممنوعة بـ column privileges حتى لصف شركته).
-- `get_company_leaderboard()` ترجع موظفي شركة المتصل فقط.
-- قبول مطالبة مرتين لا يمنح نقطتين (`point_grants` فريد لكل claim)، ورفض
-  مطالبة matched يخصم النقطة مرة واحدة، والانتقالات غير المسموحة تُرفض.
-- `check_rate_limit` يسمح حتى الحد ثم يرفض داخل نفس النافذة.
-
-## الرجوع (rollback)
-
-لا يوجد rollback تلقائي آمن بعد ترحيل الأسرار. قبل التطبيق على الإنتاج خذ
-snapshot. الرجوع الجزئي الممكن: حذف الـ RPCs والسياسات الجديدة وإعادة
-السياسات السابقة من نسختها الاحتياطية؛ الأعمدة والجداول الإضافية يمكن
-تركها دون ضرر. لا تحذف `point_grants`/`audit_logs` بعد بدء استخدامها إلا
-بقرار تسوية نقاط موثّق.
+لا يوجد rollback تلقائي آمن بعد ترحيل الأسرار أو بدء grants. قبل الإنتاج خذ
+snapshot. الرجوع الجزئي الممكن هو استعادة policies/triggers السابقة من
+backup موثق وحذف RPCs الجديدة، لكن ذلك يعيد مخاطر تسريب الأسرار وازدواج
+النقاط؛ لا تفعل ذلك إلا كإجراء طارئ موثق. الجداول والأعمدة الإضافية يمكن
+تركها دون ضرر عادة.

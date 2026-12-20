@@ -14,10 +14,16 @@ export const canTransition = (from: ClaimStatus, to: ClaimStatus) =>
   CLAIM_TRANSITIONS[from]?.includes(to) ?? false;
 
 /**
- * Atomically transition a claim and adjust points/reward exactly once.
- * Prefers the `transition_claim_status` RPC (migration); falls back to a
- * conditional update keyed on the previous status so concurrent or repeated
- * calls cannot double-award, and rejecting a matched claim removes the point.
+ * Atomically transition a claim and adjust points/warnings exactly once.
+ *
+ * The `transition_claim_status` RPC is the ONLY write path. There is
+ * deliberately no direct-update fallback: production historically had a
+ * reward trigger on pre_claims, so a fallback that updated status and then
+ * points in app code could double-award. The migration drops that trigger,
+ * blocks direct status updates with a guard trigger, and makes the RPC the
+ * single idempotent source of truth (point_grants/fraud_warning_grants).
+ * If the RPC is unavailable the transition fails closed and the migration
+ * must be applied before the app is deployed.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function transitionClaim(admin: any, args: {
@@ -29,51 +35,15 @@ export async function transitionClaim(admin: any, args: {
     const { data, error } = await admin.rpc('transition_claim_status', {
       p_claim_id: claimId, p_company_id: companyId, p_to: to, p_actor: actorId ?? null,
     });
-    if (!error && data && typeof data === 'object') {
-      return data.ok ? { ok: true, from: data.from } : { ok: false, error: data.error ?? 'INVALID_TRANSITION' };
+    if (error || !data || typeof data !== 'object') {
+      console.error('[ReviewFox] transition_claim_status RPC unavailable', error);
+      return { ok: false, error: 'CLAIM_TRANSITION_UNAVAILABLE' };
     }
-  } catch { /* RPC not applied yet — use conditional-update fallback */ }
-
-  const { data: claim } = await admin.from('pre_claims')
-    .select('id, employee_id, status').eq('id', claimId).eq('company_id', companyId).single();
-  if (!claim) return { ok: false, error: 'Claim not found.' };
-  const from = claim.status as ClaimStatus;
-  if (from === to) return { ok: true, from };
-  if (!canTransition(from, to)) return { ok: false, error: 'INVALID_TRANSITION' };
-
-  const patch: Record<string, unknown> = { status: to };
-  // Audit columns exist after migration; retry without them if rejected.
-  const { data: updated, error } = await admin.from('pre_claims')
-    .update({ ...patch, decided_by: actorId ?? null, decided_at: new Date().toISOString(),
-      ...(to === 'matched' ? { matched_at: new Date().toISOString(), reward_amount_snapshot: args.rewardPerReview ?? null } : {}) })
-    .eq('id', claimId).eq('company_id', companyId).eq('status', from).select('id');
-  let rows = updated;
-  if (error) {
-    const retry = await admin.from('pre_claims').update(patch)
-      .eq('id', claimId).eq('company_id', companyId).eq('status', from).select('id');
-    if (retry.error) { console.error('[ReviewFox] claim transition failed', retry.error); return { ok: false, error: 'Failed to update claim.' }; }
-    rows = retry.data;
+    return data.ok
+      ? { ok: true, from: data.from }
+      : { ok: false, error: data.error ?? 'INVALID_TRANSITION', from: data.from };
+  } catch (err) {
+    console.error('[ReviewFox] transition_claim_status RPC failed', err);
+    return { ok: false, error: 'CLAIM_TRANSITION_UNAVAILABLE' };
   }
-  if (!rows?.length) return { ok: false, error: 'INVALID_TRANSITION' };
-
-  const delta = to === 'matched' ? 1 : from === 'matched' && to === 'rejected' ? -1 : 0;
-  if (delta !== 0) {
-    const { data: emp } = await admin.from('profiles').select('points, fraud_warnings')
-      .eq('id', claim.employee_id).eq('company_id', companyId).single();
-    if (emp) {
-      await admin.from('profiles')
-        .update({ points: Math.max(0, (emp.points ?? 0) + delta) })
-        .eq('id', claim.employee_id).eq('company_id', companyId);
-    }
-  }
-  if (to === 'fraud_flagged') {
-    const { data: emp } = await admin.from('profiles').select('fraud_warnings')
-      .eq('id', claim.employee_id).eq('company_id', companyId).single();
-    if (emp) {
-      await admin.from('profiles')
-        .update({ fraud_warnings: (emp.fraud_warnings ?? 0) + 1 })
-        .eq('id', claim.employee_id).eq('company_id', companyId);
-    }
-  }
-  return { ok: true, from };
 }

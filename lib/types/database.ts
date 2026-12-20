@@ -51,8 +51,8 @@ export interface Profile {
   id: string;
   company_id: string | null;
   role: UserRole;
-  full_name: string | null;
-  email: string | null;
+  full_name: string;
+  email: string;
   phone?: string | null;
   avatar_url?: string | null;
   preferred_lang: LangCode;
@@ -68,8 +68,8 @@ export interface PreClaim {
   id: string;
   company_id: string;
   employee_id: string;
-  expected_client_name: string | null;
-  invoice_number: string | null;
+  expected_client_name: string;
+  invoice_number: string;
   invoice_timestamp: string | null;
   verification_code: string | null;
   service_notes: string | null;
@@ -77,6 +77,7 @@ export interface PreClaim {
   quick_tags: Record<string, unknown> | null;
   ocr_captured_name: string | null;
   client_phone: string | null;
+  client_consent?: boolean;
   qr_scanned_at: string | null;
   client_device_hash: string | null;
   latitude?: number | null;
@@ -99,7 +100,9 @@ export interface ActualReview {
   rating: number | null;
   review_date: string | null;
   matched_claim_id: string | null;
+  /** Integer percentage, 0..100 (production schema; never 0..1). */
   ai_confidence: number | null;
+  content_hash?: string | null;
   ai_reasoning_ar: string | null;
   ai_reasoning_en: string | null;
   is_suspicious: boolean;

@@ -77,7 +77,7 @@ export function FraudCenterPanel({ company }: { company: Company }) {
               review.ai_confidence !== null && (
                 <div className="mt-3 rounded-lg bg-zinc-100/70 p-3 text-xs dark:bg-zinc-800/50">
                   <p className="font-semibold text-zinc-700 dark:text-zinc-300">
-                    {t.dashboard.fraud.confidenceLabel}: {Math.round(review.ai_confidence * 100)}%
+                    {t.dashboard.fraud.confidenceLabel}: {Math.min(100, Math.max(0, Math.round(review.ai_confidence)))}%
                   </p>
                   <p className="mt-1 text-zinc-500 dark:text-zinc-400">
                     {language === 'ar' ? review.ai_reasoning_ar : review.ai_reasoning_en}

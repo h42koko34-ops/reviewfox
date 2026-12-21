@@ -143,7 +143,7 @@ test('pwa register is production-only with update + install UI, no push', () => 
   assert.match(layout, /PwaRegister/);
   const manifest = JSON.parse(read('public/manifest.json'));
   assert.equal(manifest.display, 'standalone');
-  assert.ok(manifest.icons.some((i: { type: string }) => i.type === 'image/png'));
+  assert.ok(manifest.icons.some((i: { type: string }) => i.type === 'image/svg+xml'));
 });
 
 // --- Item 9: performance / accessibility -----------------------------------

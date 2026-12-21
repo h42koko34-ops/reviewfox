@@ -650,7 +650,19 @@ export async function getOwnerRoiPlatform(input: {
     if (error || !data) {
       return { success: false, error: safeError(error, 'Failed to load platform totals.') };
     }
-    return { success: true, platform: data as OwnerRoiPlatform };
+    const platform = data as OwnerRoiPlatform;
+    const inactiveIds = (platform.inactiveCompanies ?? []).map((c) => c.companyId);
+    if (inactiveIds.length) {
+      const { data: tokenRows } = await adminClient
+        .from('companies').select('id, google_refresh_token').in('id', inactiveIds);
+      const connectedIds = new Set(
+        (tokenRows ?? []).filter((r: { google_refresh_token?: string | null }) => r.google_refresh_token).map((r: { id: string }) => r.id),
+      );
+      platform.inactiveCompanies = platform.inactiveCompanies.map((c) => ({
+        ...c, googleConnected: connectedIds.has(c.companyId),
+      }));
+    }
+    return { success: true, platform };
   } catch (err) {
     return { success: false, error: safeError(err, 'Failed to load platform totals.') };
   }

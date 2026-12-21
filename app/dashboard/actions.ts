@@ -569,6 +569,24 @@ async function fetchOwnerRoi(
     throw error ?? new Error('ROI aggregation failed.');
   }
   const dashboard = (includeFinancials ? data : stripFinancials(data)) as OwnerRoiDashboard;
+  // Connected means a stored sync token exists, never email alone.
+  const { data: tokenRow } = await adminClient
+    .from('companies').select('google_refresh_token').eq('id', company.id).maybeSingle();
+  const googleConnected = Boolean(tokenRow?.google_refresh_token);
+  if (dashboard.google) dashboard.google.connected = googleConnected;
+  if (Array.isArray(dashboard.alerts)) {
+    dashboard.alerts = dashboard.alerts.filter(
+      (alert) => googleConnected || alert.code !== 'google_sync_stale',
+    );
+    if (!googleConnected && !dashboard.alerts.some((a) => a.code === 'google_not_connected')) {
+      dashboard.alerts.unshift({
+        code: 'google_not_connected', severity: 'high', count: 1, action: 'google',
+      } as OwnerRoiDashboard['alerts'][number]);
+    }
+    if (googleConnected) {
+      dashboard.alerts = dashboard.alerts.filter((a) => a.code !== 'google_not_connected');
+    }
+  }
   return { dashboard, label: period.label, preset: period.preset };
 }
 

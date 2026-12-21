@@ -6,12 +6,12 @@ import { Building2, CheckCircle2, Link2, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLanguage } from '@/lib/i18n/language-context';
 import type { Company, PreClaim, Profile } from '@/lib/types/database';
-import type { ClaimWithEmployee } from '@/lib/types/dashboard';
+import type { ClaimWithEmployee, ManagerQueueCounts, ManagerQueueItem, ManagerQueueMetrics } from '@/lib/types/dashboard';
 import { OverviewStats } from '@/components/dashboard/overview-stats';
 import { FeatureShowcase } from '@/components/dashboard/feature-showcase';
 import { EmployeesPanel } from '@/components/dashboard/employees-panel';
 import { ClaimsPanel } from '@/components/dashboard/claims-panel';
-import { FraudCenterPanel } from '@/components/dashboard/fraud-center-panel';
+import { ManagerReviewQueuePanel } from '@/components/dashboard/manager-review-queue-panel';
 import { PayrollPanel } from '@/components/dashboard/payroll-panel';
 import { ProfileSettingsModal } from '@/components/account/profile-settings-modal';
 
@@ -22,12 +22,17 @@ interface DashboardClientProps {
   company: CompanyWithGoogle;
   employees: Profile[];
   claims: ClaimWithEmployee[];
+  claimCounts?: Record<string, number>;
+  queueItems: ManagerQueueItem[];
+  queueTotal: number;
+  queueCounts?: ManagerQueueCounts;
+  queueMetrics?: ManagerQueueMetrics;
 }
 
-export function DashboardClient({ company, employees, claims }: DashboardClientProps) {
+export function DashboardClient({ company, employees, claims, claimCounts, queueItems, queueTotal, queueCounts, queueMetrics }: DashboardClientProps) {
   const { t, dir } = useLanguage();
   const isAr = dir === 'rtl';
-  const [activeTab, setActiveTab] = useState<'employees' | 'claims' | 'fraud'>('employees');
+  const [activeTab, setActiveTab] = useState<'queue' | 'employees' | 'claims'>((queueCounts?.actionable ?? queueTotal) > 0 ? 'queue' : 'employees');
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -50,9 +55,9 @@ export function DashboardClient({ company, employees, claims }: DashboardClientP
     }
   }, [isAr]);
 
-  const pendingCount = claims.filter((c) => c.status === 'pending').length;
-  const needsReviewCount = claims.filter((c) => c.status === 'needs_review').length;
-  const suspiciousCount = claims.filter((c) => c.status === 'fraud_flagged').length;
+  const pendingCount = claimCounts?.pending ?? claims.filter((c) => c.status === 'pending').length;
+  const needsReviewCount = claimCounts?.needs_review ?? claims.filter((c) => c.status === 'needs_review').length;
+  const suspiciousCount = (claimCounts?.fraud_flagged ?? claims.filter((c) => c.status === 'fraud_flagged').length) + (queueCounts?.suspiciousUnlinked ?? 0);
   const matchedClaims: PreClaim[] = claims.filter((c) => c.status === 'matched');
 
   const connectedEmail = company.google_connected_email;
@@ -146,6 +151,17 @@ export function DashboardClient({ company, employees, claims }: DashboardClientP
         <div className="inline-grid w-full sm:w-auto grid-cols-3 gap-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 p-1.5 border border-zinc-200/70 dark:border-zinc-800">
           <button
             type="button"
+            onClick={() => setActiveTab('queue')}
+            className={`rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition ${
+              activeTab === 'queue'
+                ? 'bg-orange-500 text-white shadow-sm'
+                : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800'
+            }`}
+          >
+            {isAr ? 'قائمة القرارات' : 'Decision Queue'}
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('employees')}
             className={`rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition ${
               activeTab === 'employees'
@@ -166,27 +182,25 @@ export function DashboardClient({ company, employees, claims }: DashboardClientP
           >
             {t.dashboard.tabs.claims}
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('fraud')}
-            className={`rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition ${
-              activeTab === 'fraud'
-                ? 'bg-orange-500 text-white shadow-sm'
-                : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800'
-            }`}
-          >
-            {t.dashboard.tabs.fraud}
-          </button>
         </div>
 
         <div>
+          {activeTab === 'queue' && (
+            <ManagerReviewQueuePanel
+              company={company}
+              employees={employees}
+              initialItems={queueItems}
+              initialTotal={queueTotal}
+              initialCounts={queueCounts}
+              initialMetrics={queueMetrics}
+            />
+          )}
           {activeTab === 'employees' && (
             <EmployeesPanel company={company} initialEmployees={employees} />
           )}
           {activeTab === 'claims' && (
             <ClaimsPanel company={company} initialClaims={claims} />
           )}
-          {activeTab === 'fraud' && <FraudCenterPanel company={company} />}
         </div>
       </div>
 

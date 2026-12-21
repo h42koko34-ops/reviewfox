@@ -232,7 +232,12 @@ async function matchAndApply(
     recentReviews,
   });
   const decision = decisionFor(aiResult);
-  return { aiResult, decision, matchedClaimId: decision ? aiResult.matched_claim_id : null };
+  return {
+    aiResult,
+    decision,
+    matchedClaimId: decision ? aiResult.matched_claim_id : null,
+    candidateClaimId: aiResult.matched_claim_id,
+  };
 }
 
 async function applyDecision(
@@ -314,7 +319,7 @@ async function syncCompany(admin: Admin, company: CompanyRow): Promise<number> {
           continue;
         }
 
-        const { aiResult, decision, matchedClaimId } = await matchAndApply(admin, company, gReview);
+        const { aiResult, decision, matchedClaimId, candidateClaimId } = await matchAndApply(admin, company, gReview);
         const insertRow: Record<string, unknown> = {
           company_id: company.id,
           reviewer_name: gReview.reviewerName,
@@ -322,6 +327,7 @@ async function syncCompany(admin: Admin, company: CompanyRow): Promise<number> {
           rating: gReview.rating,
           review_date: gReview.reviewDateIso,
           matched_claim_id: matchedClaimId,
+          candidate_claim_id: candidateClaimId,
           ai_confidence: aiResult.confidence,
           ai_reasoning_ar: aiResult.ai_reasoning_ar,
           ai_reasoning_en: aiResult.ai_reasoning_en,
@@ -349,7 +355,7 @@ async function syncCompany(admin: Admin, company: CompanyRow): Promise<number> {
     const since = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
     const { data: unmatched } = await admin
       .from('actual_reviews')
-      .select('id, reviewer_name, review_text, rating, review_date')
+      .select('id, reviewer_name, review_text, rating, review_date, review_queue_status')
       .eq('company_id', company.id)
       .is('matched_claim_id', null)
       .gte('created_at', since)
@@ -357,17 +363,18 @@ async function syncCompany(admin: Admin, company: CompanyRow): Promise<number> {
       .limit(RETRY_UNMATCHED_LIMIT);
     for (const row of unmatched ?? []) {
       try {
-        const { aiResult, decision, matchedClaimId } = await matchAndApply(admin, company, {
+        if (row.review_queue_status && row.review_queue_status !== 'open') continue;
+        const { aiResult, decision, matchedClaimId, candidateClaimId } = await matchAndApply(admin, company, {
           reviewerName: row.reviewer_name ?? 'Google User',
           reviewText: row.review_text ?? '',
           rating: row.rating ?? 5,
           reviewDateIso: row.review_date ?? new Date().toISOString(),
         });
-        if (!decision || !matchedClaimId) continue;
         await admin
           .from('actual_reviews')
           .update({
             matched_claim_id: matchedClaimId,
+            candidate_claim_id: candidateClaimId,
             ai_confidence: aiResult.confidence,
             ai_reasoning_ar: aiResult.ai_reasoning_ar,
             ai_reasoning_en: aiResult.ai_reasoning_en,

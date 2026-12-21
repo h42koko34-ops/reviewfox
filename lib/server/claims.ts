@@ -28,12 +28,13 @@ export const canTransition = (from: ClaimStatus, to: ClaimStatus) =>
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function transitionClaim(admin: any, args: {
   claimId: string; companyId: string; to: ClaimStatus;
-  actorId?: string | null; rewardPerReview?: number;
+  actorId?: string | null; rewardPerReview?: number; reason?: string | null; decisionMs?: number | null;
 }): Promise<{ ok: boolean; error?: string; from?: ClaimStatus }> {
   const { claimId, companyId, to, actorId } = args;
   try {
     const { data, error } = await admin.rpc('transition_claim_status', {
       p_claim_id: claimId, p_company_id: companyId, p_to: to, p_actor: actorId ?? null,
+      p_reason: args.reason ?? null, p_decision_ms: args.decisionMs ?? null,
     });
     if (error || !data || typeof data !== 'object') {
       console.error('[ReviewFox] transition_claim_status RPC unavailable', error);

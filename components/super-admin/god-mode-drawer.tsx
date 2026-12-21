@@ -144,6 +144,7 @@ const PERMISSION_KEYS: (keyof AdminPermissions)[] = [
   'can_edit_reward_amount',
   'can_view_ai_reasoning',
   'can_view_financials',
+  'can_manage_replies',
 ];
 
 export function GodModeDrawer({

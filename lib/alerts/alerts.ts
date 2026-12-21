@@ -14,6 +14,8 @@ export const NOTIFICATION_TYPES = [
   'claim_rejected',
   'daily_limit_near',
   'goal_reached',
+  'reply_approved_not_copied',
+  'reply_google_rejected',
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
@@ -195,6 +197,18 @@ export function notificationCopy(
           ? `استخدمت ${num(params, 'used')} من ${num(params, 'limit')} مطالبة اليوم.`
           : `You used ${num(params, 'used')} of ${num(params, 'limit')} claims today.`,
         action: ar ? 'افتح بوابتك' : 'Open your portal',
+      };
+    case 'reply_approved_not_copied':
+      return {
+        title: ar ? 'رد معتمد لم يُنسخ بعد' : 'An approved reply is not copied yet',
+        reason: ar ? 'اعتمدت ردًا منذ أكثر من يوم؛ انسخه والصقه في Google لإنهائه.' : 'You approved a reply over a day ago; copy and paste it into Google to finish.',
+        action: ar ? 'افتح الردود' : 'Open replies',
+      };
+    case 'reply_google_rejected':
+      return {
+        title: ar ? 'Google رفض ردًا منشورًا' : 'Google rejected a published reply',
+        reason: ar ? 'راجع الرد وعدّله قبل إعادة المحاولة يدويًا.' : 'Review and edit the reply before retrying manually.',
+        action: ar ? 'افتح الردود' : 'Open replies',
       };
     case 'goal_reached':
       return {

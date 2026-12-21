@@ -42,7 +42,7 @@ export function cleanAvatarUrl(v: unknown): string | null | undefined {
 }
 
 const FEATURE_KEYS: (keyof EnabledFeatures)[] = ['quick_tags','voice_notes','promo_codes','ocr_scanner','qr_gateway','whatsapp_link','keyword_hooks'];
-const PERMISSION_KEYS: (keyof AdminPermissions)[] = ['can_add_employees','can_export_excel','can_approve_needs_review','can_edit_reward_amount','can_view_ai_reasoning','can_view_financials'];
+const PERMISSION_KEYS: (keyof AdminPermissions)[] = ['can_add_employees','can_export_excel','can_approve_needs_review','can_edit_reward_amount','can_view_ai_reasoning','can_view_financials','can_manage_replies'];
 
 /** Strict parse: unknown keys or non-booleans reject; missing keys default to false (restrictive). */
 export function parseFeatures(v: unknown): EnabledFeatures | null {
@@ -63,7 +63,7 @@ export function parsePermissions(v: unknown): AdminPermissions | null {
   const out = {} as AdminPermissions;
   for (const k of PERMISSION_KEYS) {
     if (obj[k] !== undefined && typeof obj[k] !== 'boolean') return null;
-    out[k] = k === 'can_view_financials' && obj[k] === undefined ? true : obj[k] === true;
+    out[k] = (k === 'can_view_financials' || k === 'can_manage_replies') && obj[k] === undefined ? true : obj[k] === true;
   }
   return out;
 }

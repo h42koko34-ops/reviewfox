@@ -837,6 +837,11 @@ export interface GoogleReview {
   reviewText: string;
   rating: number;
   reviewDateIso: string;
+  reviewUpdateIso: string | null;
+  ownerReplyComment: string | null;
+  ownerReplyState: 'PENDING' | 'APPROVED' | 'REJECTED' | null;
+  ownerReplyUpdateIso: string | null;
+  ownerReplyPolicyViolation: string | null;
 }
 
 export function parseGoogleReview(raw: unknown): GoogleReview {
@@ -844,6 +849,12 @@ export function parseGoogleReview(raw: unknown): GoogleReview {
   const reviewer = (g.reviewer ?? {}) as { displayName?: unknown };
   const name = typeof g.name === 'string' ? g.name : '';
   const createTime = typeof g.createTime === 'string' ? Date.parse(g.createTime) : NaN;
+  const updateTime = typeof g.updateTime === 'string' ? Date.parse(g.updateTime) : NaN;
+  const reply = (g.reviewReply ?? {}) as Record<string, unknown>;
+  const replyUpdate = typeof reply.updateTime === 'string' ? Date.parse(reply.updateTime) : NaN;
+  const replyState = typeof reply.reviewReplyState === 'string'
+    && ['PENDING', 'APPROVED', 'REJECTED'].includes(reply.reviewReplyState)
+    ? reply.reviewReplyState as GoogleReview['ownerReplyState'] : null;
   return {
     googleReviewId:
       (typeof g.reviewId === 'string' && g.reviewId) ||
@@ -857,6 +868,13 @@ export function parseGoogleReview(raw: unknown): GoogleReview {
     reviewDateIso: Number.isFinite(createTime)
       ? new Date(createTime).toISOString()
       : new Date().toISOString(),
+    reviewUpdateIso: Number.isFinite(updateTime) ? new Date(updateTime).toISOString() : null,
+    ownerReplyComment: typeof reply.comment === 'string' && reply.comment.trim()
+      ? reply.comment.trim().slice(0, 4096) : null,
+    ownerReplyState: replyState,
+    ownerReplyUpdateIso: Number.isFinite(replyUpdate) ? new Date(replyUpdate).toISOString() : null,
+    ownerReplyPolicyViolation: typeof reply.policyViolation === 'string'
+      ? reply.policyViolation.slice(0, 200) : null,
   };
 }
 
@@ -1062,11 +1080,16 @@ export async function syncGoogleCompany(
           rating: number | null;
           matched_claim_id: string | null;
           location_id?: string | null;
+          owner_reply_comment?: string | null;
+          owner_reply_state?: string | null;
+          owner_reply_update_time?: string | null;
+          owner_reply_policy_violation?: string | null;
+          review_update_time?: string | null;
         } | null = null;
         if (gReview.googleReviewId) {
           const byId = await admin
             .from('actual_reviews')
-            .select('id, reviewer_name, review_text, rating, matched_claim_id, location_id')
+            .select('id, reviewer_name, review_text, rating, matched_claim_id, location_id, owner_reply_comment, owner_reply_state, owner_reply_update_time, owner_reply_policy_violation, review_update_time')
             .eq('company_id', company.id)
             .eq('google_review_id', gReview.googleReviewId)
             .maybeSingle();
@@ -1075,7 +1098,7 @@ export async function syncGoogleCompany(
         if (!existing) {
           const byName = await admin
             .from('actual_reviews')
-            .select('id, reviewer_name, review_text, rating, matched_claim_id, location_id')
+            .select('id, reviewer_name, review_text, rating, matched_claim_id, location_id, owner_reply_comment, owner_reply_state, owner_reply_update_time, owner_reply_policy_violation, review_update_time')
             .eq('company_id', company.id)
             .eq('reviewer_name', gReview.reviewerName)
             .eq('review_date', gReview.reviewDateIso)
@@ -1091,15 +1114,24 @@ export async function syncGoogleCompany(
           if (existing.rating !== gReview.rating) patch.rating = gReview.rating;
           if (gReview.googleReviewId) patch.google_review_id = gReview.googleReviewId;
           if (locationId && !existing.location_id) patch.location_id = locationId;
+          // Owner reply state from Google: never claim success locally.
+          if ((existing.owner_reply_comment ?? null) !== gReview.ownerReplyComment) patch.owner_reply_comment = gReview.ownerReplyComment;
+          if ((existing.owner_reply_state ?? null) !== gReview.ownerReplyState) patch.owner_reply_state = gReview.ownerReplyState;
+          if ((existing.owner_reply_update_time ?? null) !== gReview.ownerReplyUpdateIso) patch.owner_reply_update_time = gReview.ownerReplyUpdateIso;
+          if ((existing.owner_reply_policy_violation ?? null) !== gReview.ownerReplyPolicyViolation) patch.owner_reply_policy_violation = gReview.ownerReplyPolicyViolation;
+          if ((existing.review_update_time ?? null) !== gReview.reviewUpdateIso) patch.review_update_time = gReview.reviewUpdateIso;
           if (Object.keys(patch).length) {
             const upd = await admin
               .from('actual_reviews')
               .update(patch)
               .eq('id', existing.id)
               .eq('company_id', company.id);
-            if (upd.error && patch.google_review_id) {
-              const { google_review_id: _omit, ...rest } = patch;
-              void _omit;
+            if (upd.error) {
+              const { google_review_id: _omit, owner_reply_comment: _r1,
+                owner_reply_state: _r2, owner_reply_update_time: _r3,
+                owner_reply_policy_violation: _r4, review_update_time: _r5,
+                ...rest } = patch;
+              void _omit; void _r1; void _r2; void _r3; void _r4; void _r5;
               if (Object.keys(rest).length) {
                 await admin.from('actual_reviews').update(rest).eq('id', existing.id).eq('company_id', company.id);
               }
@@ -1123,12 +1155,20 @@ export async function syncGoogleCompany(
           ai_reasoning_ar: aiResult.ai_reasoning_ar,
           ai_reasoning_en: aiResult.ai_reasoning_en,
           is_suspicious: aiResult.is_suspicious,
+          owner_reply_comment: gReview.ownerReplyComment,
+          owner_reply_state: gReview.ownerReplyState,
+          owner_reply_update_time: gReview.ownerReplyUpdateIso,
+          owner_reply_policy_violation: gReview.ownerReplyPolicyViolation,
+          review_update_time: gReview.reviewUpdateIso,
         };
         if (gReview.googleReviewId) insertRow.google_review_id = gReview.googleReviewId;
         let { error: insertError } = await admin.from('actual_reviews').insert(insertRow);
-        if (insertError && gReview.googleReviewId && insertError.code !== '23505') {
-          const { google_review_id: _omit, ...withoutId } = insertRow;
-          void _omit;
+        if (insertError && insertError.code !== '23505') {
+          const { google_review_id: _omit, owner_reply_comment: _r1,
+            owner_reply_state: _r2, owner_reply_update_time: _r3,
+            owner_reply_policy_violation: _r4, review_update_time: _r5,
+            ...withoutId } = insertRow;
+          void _omit; void _r1; void _r2; void _r3; void _r4; void _r5;
           ({ error: insertError } = await admin.from('actual_reviews').insert(withoutId));
         }
         if (insertError) continue; // duplicate race or DB issue: isolate & move on
@@ -1161,7 +1201,7 @@ export async function syncGoogleCompany(
             reviewText: row.review_text ?? '',
             rating: row.rating ?? 5,
             reviewDateIso: row.review_date ?? new Date().toISOString(),
-          }, opts);
+          } as GoogleReview, opts);
         await admin
           .from('actual_reviews')
           .update({

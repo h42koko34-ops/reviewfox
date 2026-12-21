@@ -7,11 +7,11 @@ export const PROFILE_COLUMNS =
   'id, company_id, role, full_name, email, phone, avatar_url, preferred_lang, employee_promo_code, desk_number, location_id, points, fraud_warnings, is_active, created_at';
 /** Company columns safe to return to any client. Never add secret/token columns here. */
 export const SAFE_COMPANY_COLUMNS =
-  'id, name, status, default_lang, max_employees, current_employees_count, max_daily_claims_per_employee, reward_per_review, google_review_url, google_place_id, google_connected_email, google_connected_at, google_last_sync_at, google_last_sync_status, google_last_sync_count, google_sync_started_at, onboarding_completed_at, currency_code, enabled_features, admin_permissions, timezone, created_at';
+  'id, name, status, default_lang, max_employees, current_employees_count, max_daily_claims_per_employee, reward_per_review, google_review_url, google_place_id, google_connected_email, google_connected_at, google_last_sync_at, google_last_sync_status, google_last_sync_count, google_sync_started_at, onboarding_completed_at, currency_code, ai_replies_enabled, reply_kill_switch, reply_language, reply_tone, reply_signature, reply_contact_channel, reply_daily_limit, reply_monthly_limit, reply_monthly_budget_usd, enabled_features, admin_permissions, timezone, created_at';
 export const CLAIM_COLUMNS =
   'id, company_id, employee_id, expected_client_name, invoice_number, invoice_timestamp, service_notes, voice_transcript, quick_tags, ocr_captured_name, location_zone, location_id, status, matched_at, decided_by, decided_at, reward_amount_snapshot, client_submission_id, created_at';
 export const REVIEW_COLUMNS =
-  'id, company_id, google_review_id, reviewer_name, review_text, rating, review_date, matched_claim_id, candidate_claim_id, location_id, review_queue_status, reviewed_by, reviewed_at, review_reason, ai_confidence, ai_reasoning_ar, ai_reasoning_en, is_suspicious, created_at';
+  'id, company_id, google_review_id, reviewer_name, review_text, rating, review_date, matched_claim_id, candidate_claim_id, location_id, review_queue_status, reviewed_by, reviewed_at, review_reason, ai_confidence, ai_reasoning_ar, ai_reasoning_en, is_suspicious, owner_reply_comment, owner_reply_state, owner_reply_update_time, owner_reply_policy_violation, review_update_time, created_at';
 
 export interface CompanyContext {
   id: string; status: string; enabled_features: EnabledFeatures | null;
@@ -36,6 +36,8 @@ export const permissionsOf = (c: { admin_permissions?: unknown }): AdminPermissi
   can_edit_reward_amount: false, can_view_ai_reasoning: false,
   // Preserve pre-permission owner access; explicit false still hides money.
   can_view_financials: true,
+  // Preserve owner access; explicit false removes reply management.
+  can_manage_replies: true,
   ...(c.admin_permissions && typeof c.admin_permissions === 'object'
     ? (c.admin_permissions as Partial<AdminPermissions>) : {}),
 });

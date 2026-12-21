@@ -1,488 +1,317 @@
-// File: components/employee/new-claim-form.tsx
 'use client';
 
-import { useEffect, useState, useTransition, useCallback, useRef } from 'react';
-import { motion } from 'framer-motion';
+import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
 import { toast } from 'sonner';
-import { Loader2, MapPin, MessageCircle, Mic, MicOff, QrCode, RefreshCw, Send } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Loader2, MessageCircle, Mic, MicOff, PencilLine, QrCode, Send, Trash2, WifiOff } from 'lucide-react';
 import { useLanguage } from '@/lib/i18n/language-context';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import type { EnabledFeatures, PreClaim } from '@/lib/types/database';
-import { submitPreClaim } from '@/app/employee/actions';
+import { sendClaimWhatsAppInvite, submitPreClaim } from '@/app/employee/actions';
 import { OcrCaptureButton } from './ocr-capture-button';
+import {
+  CLAIM_DRAFT_KEY, CLAIM_TIMING_KEY, applyOcrToDraft, claimStatusMessage,
+  dateTimeLocalInTimeZone, dateTimeLocalToIso, newClientSubmissionId, parseDraft,
+  serializeDraft, type ClaimDraft, type ClaimTiming,
+} from '@/lib/employee/claim-flow';
 
 interface Props {
   enabledFeatures: EnabledFeatures;
   remaining: number;
+  timezone?: string;
   onSubmitted: (claim: PreClaim) => void;
   googleReviewUrl?: string | null;
 }
-
 const QUICK_TAG_KEYS = ['positive', 'negative', 'neutral', 'followUp'] as const;
 
-const initialForm = {
-  expectedClientName: '',
-  invoiceNumber: '',
-  invoiceTimestamp: new Date().toISOString().slice(0, 16),
-  selectedTags: [] as string[],
-  voiceTranscript: '',
-  ocrCapturedName: '',
-  clientPhone: '',
-  clientConsent: false,
-};
-
-/**
- * دالة ذكية لتنسيق أي رقم هاتف يكتبه الموظف ليقبله واتساب مباشرة
- * مثال: 01012345678 -> 201012345678
- */
-function formatPhoneForWhatsApp(rawPhone: string): string {
-  let digits = rawPhone.replace(/\D/g, '');
-
-  if (!digits) return '';
-
-  if (digits.startsWith('00')) {
-    digits = digits.slice(2);
-  } else if (digits.length === 11 && digits.startsWith('01')) {
-    digits = '20' + digits.slice(1);
-  } else if (digits.length === 10 && digits.startsWith('05')) {
-    digits = '966' + digits.slice(1);
-  } else if (digits.startsWith('0')) {
-    digits = '20' + digits.slice(1);
-  }
-
-  return digits;
+function emptyDraft(timezone?: string): ClaimDraft {
+  const now = new Date().toISOString();
+  return {
+    version: 1, clientSubmissionId: newClientSubmissionId(), expectedClientName: '', invoiceNumber: '',
+    invoiceTimestamp: dateTimeLocalInTimeZone(new Date(), timezone), selectedTags: [], voiceTranscript: '',
+    ocrCapturedName: '', ocrConfidence: null, uncertainFields: [], savedAt: now, startedAt: now,
+  };
+}
+function formatPhone(raw: string): string {
+  let d = raw.replace(/\D/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  else if (d.length === 11 && d.startsWith('01')) d = `20${d.slice(1)}`;
+  else if (d.length === 10 && d.startsWith('05')) d = `966${d.slice(1)}`;
+  else if (d.startsWith('0')) d = `20${d.slice(1)}`;
+  return d;
 }
 
-export function NewClaimForm({ enabledFeatures, remaining, onSubmitted, googleReviewUrl }: Props) {
-  const { t, dir } = useLanguage();
-  const isAr = dir === 'rtl';
-  const [form, setForm] = useState(initialForm);
+export function NewClaimForm({ enabledFeatures, remaining, timezone, onSubmitted, googleReviewUrl }: Props) {
+  const { t, dir } = useLanguage(); const isAr = dir === 'rtl';
+  const [draft, setDraft] = useState<ClaimDraft>(() => {
+    if (typeof window !== 'undefined') {
+      const restored = parseDraft(window.localStorage.getItem(CLAIM_DRAFT_KEY));
+      if (restored && (restored.expectedClientName || restored.invoiceNumber)) return restored;
+    }
+    return emptyDraft(timezone);
+  });
+  const [stage, setStage] = useState<'start' | 'review' | 'success'>('start');
+  const [hasDraft, setHasDraft] = useState(() => typeof window !== 'undefined' && Boolean(parseDraft(window.localStorage.getItem(CLAIM_DRAFT_KEY))?.invoiceNumber || parseDraft(window.localStorage.getItem(CLAIM_DRAFT_KEY))?.expectedClientName));
+  const [preview, setPreview] = useState<string | null>(null);
+  const [showOptional, setShowOptional] = useState(false);
+  const [showTime, setShowTime] = useState(false);
+  const [phone, setPhone] = useState('');
+  const [consent, setConsent] = useState(false);
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
+  const [savedClaim, setSavedClaim] = useState<PreClaim | null>(null);
+  const [waState, setWaState] = useState<'idle' | 'sending' | 'sent' | 'failed'>('idle');
   const [isPending, startTransition] = useTransition();
   const [isRecording, setIsRecording] = useState(false);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const startedRef = useRef<number>(0);
+  const ocrMsRef = useRef<number | undefined>(undefined);
+  const submittingRef = useRef(false);
 
-  const [gps, setGps] = useState<{
-    lat: number | null;
-    lng: number | null;
-    zone: string | null;
-    status: 'loading' | 'success' | 'error';
-  }>({ lat: null, lng: null, zone: null, status: 'loading' });
-
-  const detectLocation = useCallback(() => {
-    if (typeof window === 'undefined' || !('geolocation' in navigator)) {
-      setGps((prev) => ({ ...prev, status: 'error' }));
-      return;
-    }
-    setGps((prev) => ({ ...prev, status: 'loading' }));
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        // Reduced precision (~1 km): enough for a branch zone, not a precise
-        // trail. Coordinates are never sent to a third-party geocoder.
-        const lat = Math.round(position.coords.latitude * 100) / 100;
-        const lng = Math.round(position.coords.longitude * 100) / 100;
-        setGps({ lat, lng, zone: `${lat.toFixed(2)}, ${lng.toFixed(2)}`, status: 'success' });
-      },
-      () => setGps((prev) => ({ ...prev, status: 'error' })),
-      { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 }
-    );
+  useEffect(() => {
+    const on = () => setOnline(true); const off = () => setOnline(false);
+    window.addEventListener('online', on); window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
   }, []);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- geolocation is an external system
-    detectLocation();
-  }, [detectLocation]);
+    if (stage === 'success') return;
+    if (!draft.expectedClientName && !draft.invoiceNumber && !draft.voiceTranscript) return;
+    const next = { ...draft, savedAt: new Date().toISOString() };
+    window.localStorage.setItem(CLAIM_DRAFT_KEY, serializeDraft(next));
+  }, [draft, stage]);
 
-  const hasAnyFeature =
-    enabledFeatures.quick_tags ||
-    enabledFeatures.voice_notes ||
-    enabledFeatures.promo_codes ||
-    enabledFeatures.ocr_scanner ||
-    enabledFeatures.qr_gateway ||
-    enabledFeatures.whatsapp_link;
+  const recordTiming = useCallback((outcome: 'success' | 'failure', submitMs?: number) => {
+    try {
+      const raw = window.localStorage.getItem(CLAIM_TIMING_KEY);
+      const samples = raw ? (JSON.parse(raw) as ClaimTiming[]) : [];
+      samples.push({ totalMs: Date.now() - startedRef.current, ocrMs: ocrMsRef.current, submitMs, outcome, at: new Date().toISOString() });
+      window.localStorage.setItem(CLAIM_TIMING_KEY, JSON.stringify(samples.slice(-50)));
+    } catch { /* timing is best-effort and contains no client data */ }
+  }, []);
 
-  // تم التأكد من صحة هذه الدالة 100%
-  function toggleTag(tagKey: string) {
-    setForm((prev) => ({
-      ...prev,
-      selectedTags: prev.selectedTags.includes(tagKey)
-        ? prev.selectedTags.filter((tg) => tg !== tagKey)
-        : [...prev.selectedTags, tagKey],
-    }));
+  const update = (patch: Partial<ClaimDraft>) => setDraft((d) => ({ ...d, ...patch }));
+  const uncertain = (field: string) => draft.uncertainFields.includes(field);
+
+  function discardDraft() {
+    window.localStorage.removeItem(CLAIM_DRAFT_KEY);
+    setDraft(emptyDraft(timezone)); setHasDraft(false); setPreview(null); setStage('start');
+    startedRef.current = Date.now(); ocrMsRef.current = undefined;
   }
 
-  function toggleVoiceRecording() {
-    if (typeof window === 'undefined') return;
+  function toggleTag(key: string) {
+    update({ selectedTags: draft.selectedTags.includes(key) ? draft.selectedTags.filter((x) => x !== key) : [...draft.selectedTags, key] });
+  }
 
-    type Recognition = {
-      lang: string;
-      interimResults: boolean;
-      maxAlternatives: number;
-      onstart: (() => void) | null;
-      onresult: ((event: { results: { 0: { transcript: string } }[] }) => void) | null;
-      onerror: (() => void) | null;
-      onend: (() => void) | null;
-      start: () => void;
-      stop: () => void;
-    };
-    const w = window as unknown as {
-      SpeechRecognition?: new () => Recognition;
-      webkitSpeechRecognition?: new () => Recognition;
-    };
-    const SpeechRecognition = w.SpeechRecognition || w.webkitSpeechRecognition;
+  function toggleVoice() {
+    type Recognition = { lang: string; interimResults: boolean; maxAlternatives: number; onstart: (() => void) | null; onresult: ((e: { results: { 0: { transcript: string } }[] }) => void) | null; onerror: (() => void) | null; onend: (() => void) | null; start: () => void; stop: () => void };
+    const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
+    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Ctor) { toast.error(isAr ? 'المتصفح لا يدعم التسجيل الصوتي.' : 'Voice recognition is not supported.'); return; }
+    if (isRecording && recognitionRef.current) { recognitionRef.current.stop(); setIsRecording(false); return; }
+    const rec = new Ctor(); rec.lang = isAr ? 'ar-EG' : 'en-US'; rec.interimResults = false; rec.maxAlternatives = 1;
+    rec.onstart = () => setIsRecording(true);
+    rec.onresult = (e) => update({ voiceTranscript: `${draft.voiceTranscript} ${e.results[0][0].transcript}`.trim() });
+    rec.onerror = () => { setIsRecording(false); toast.error(isAr ? 'تعذر التقاط الصوت.' : 'Microphone error.'); };
+    rec.onend = () => setIsRecording(false);
+    recognitionRef.current = rec; rec.start();
+  }
 
-    if (!SpeechRecognition) {
-      toast.error(
-        isAr
-          ? 'متصفحك الحالي لا يدعم التسجيل الصوتي المباشر، جرب متصفح Chrome.'
-          : 'Your browser does not support voice recognition, please try Chrome.'
+  async function optionalLocation(): Promise<{ lat: number | null; lng: number | null; zone: string | null }> {
+    if (!('geolocation' in navigator)) return { lat: null, lng: null, zone: null };
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => resolve({ lat: null, lng: null, zone: null }), 3000);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => { window.clearTimeout(timer); const lat = Math.round(pos.coords.latitude * 100) / 100; const lng = Math.round(pos.coords.longitude * 100) / 100; resolve({ lat, lng, zone: `${lat.toFixed(2)}, ${lng.toFixed(2)}` }); },
+        () => { window.clearTimeout(timer); resolve({ lat: null, lng: null, zone: null }); },
+        { enableHighAccuracy: false, timeout: 3000, maximumAge: 300000 },
       );
-      return;
-    }
-
-    if (isRecording && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setIsRecording(false);
-      return;
-    }
-
-    const recognition = new SpeechRecognition();
-    recognition.lang = isAr ? 'ar-EG' : 'en-US';
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
-
-    recognition.onstart = () => {
-      setIsRecording(true);
-      toast.info(isAr ? 'تحدث الآن... جاري الاستماع 🎙️' : 'Listening... Speak now 🎙️');
-    };
-
-    recognition.onresult = (event) => {
-      const transcript = event.results[0][0].transcript;
-      setForm((prev) => ({
-        ...prev,
-        voiceTranscript: prev.voiceTranscript
-          ? `${prev.voiceTranscript} ${transcript}`
-          : transcript,
-      }));
-      toast.success(isAr ? 'تم تحويل الصوت إلى نص بنجاح!' : 'Voice converted to text!');
-    };
-
-    recognition.onerror = () => {
-      setIsRecording(false);
-      toast.error(isAr ? 'تعذر التقاط الصوت، تأكد من صلاحية الميكروفون.' : 'Microphone error.');
-    };
-
-    recognition.onend = () => {
-      setIsRecording(false);
-    };
-
-    recognitionRef.current = recognition;
-    recognition.start();
-  }
-
-  function openWhatsAppChat(phoneInput: string, clientNameInput: string) {
-    if (!form.clientConsent) {
-      toast.error(isAr ? 'لا يمكن إرسال واتساب قبل تأكيد موافقة العميل على التواصل' : 'Client consent is required before sending WhatsApp');
-      return false;
-    }
-    const formattedPhone = formatPhoneForWhatsApp(phoneInput);
-    if (formattedPhone.length < 10) {
-      toast.error(
-        isAr
-          ? 'يرجى إدخال رقم هاتف صحيح أولاً (مثال: 01012345678)'
-          : 'Please enter a valid phone number first'
-      );
-      return false;
-    }
-
-    const clientGreeting = clientNameInput.trim() ? `أستاذ/ة ${clientNameInput.trim()}` : 'عميلنا العزيز';
-    const reviewLinkPart = googleReviewUrl
-      ? `\n\nرابط التقييم المباشر:\n${googleReviewUrl}`
-      : '';
-
-    const message = isAr
-      ? `مرحباً ${clientGreeting}، شكراً لزيارتك. إذا رغبت، يمكنك مشاركة تقييمك الصادق لتجربتك على جوجل.${reviewLinkPart}`
-      : `Hello ${clientNameInput.trim() || 'there'}, thank you for visiting. If you wish, you can share your honest review of your experience on Google.${reviewLinkPart}`;
-
-    const whatsappUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(message)}`;
-    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
-    return true;
-  }
-
-  function handleSubmit() {
-    const phoneToSave = form.clientPhone.trim();
-    const clientNameToSave = form.expectedClientName.trim();
-
-    startTransition(async () => {
-      const result = await submitPreClaim({
-        expectedClientName: clientNameToSave,
-        invoiceNumber: form.invoiceNumber.trim(),
-        invoiceTimestamp: new Date(form.invoiceTimestamp).toISOString(),
-        quickTags: enabledFeatures.quick_tags && form.selectedTags.length > 0 ? form.selectedTags : null,
-        voiceTranscript: enabledFeatures.voice_notes && form.voiceTranscript ? form.voiceTranscript : null,
-        // verification_code is generated server-side; never supplied by client.
-        ocrCapturedName: enabledFeatures.ocr_scanner && form.ocrCapturedName ? form.ocrCapturedName : null,
-        clientConsent: form.clientConsent,
-        clientPhone:
-          enabledFeatures.whatsapp_link && form.clientConsent && phoneToSave
-            ? formatPhoneForWhatsApp(phoneToSave)
-            : null,
-        latitude: gps.lat,
-        longitude: gps.lng,
-        locationZone: gps.zone,
-      });
-
-      if (result.success && result.claim) {
-        toast.success(t.employee.newClaimForm.toastSuccess);
-
-        if (enabledFeatures.whatsapp_link && form.clientConsent && phoneToSave.length >= 10) {
-          openWhatsAppChat(phoneToSave, clientNameToSave);
-        }
-
-        onSubmitted(result.claim);
-        setForm(initialForm);
-      } else if (result.error === 'DUPLICATE_INVOICE') {
-        toast.error(t.employee.newClaimForm.duplicateInvoice);
-      } else if (result.error === 'DAILY_LIMIT_REACHED') {
-        toast.error(t.employee.dailyLimit.reachedDesc);
-      } else {
-        toast.error(result.error ?? t.employee.newClaimForm.toastError);
-      }
     });
   }
 
-  const isValid = form.expectedClientName.trim().length > 1 && form.invoiceNumber.trim().length > 0 && remaining > 0;
+  const submit = useCallback(() => {
+    if (submittingRef.current) return;
+    if (!navigator.onLine) { toast.error(isAr ? 'المسودة محفوظة على الجهاز، هنبعتها لما النت يرجع.' : 'Draft saved on this device; retry when online.'); return; }
+    submittingRef.current = true;
+    const submitStarted = performance.now();
+    startTransition(async () => {
+      try {
+        const gps = await optionalLocation();
+        const iso = dateTimeLocalToIso(draft.invoiceTimestamp, timezone) ?? new Date().toISOString();
+        const result = await submitPreClaim({
+          expectedClientName: draft.expectedClientName.trim(),
+          invoiceNumber: draft.invoiceNumber.trim(),
+          invoiceTimestamp: iso,
+          quickTags: enabledFeatures.quick_tags && draft.selectedTags.length ? draft.selectedTags : null,
+          voiceTranscript: enabledFeatures.voice_notes && draft.voiceTranscript ? draft.voiceTranscript : null,
+          ocrCapturedName: enabledFeatures.ocr_scanner && draft.ocrCapturedName ? draft.ocrCapturedName : null,
+          clientConsent: consent,
+          clientPhone: enabledFeatures.whatsapp_link && consent && phone.trim() ? formatPhone(phone) : null,
+          latitude: gps.lat, longitude: gps.lng, locationZone: gps.zone,
+          clientSubmissionId: draft.clientSubmissionId,
+        });
+        if (result.success && result.claim) {
+          recordTiming('success', Math.round(performance.now() - submitStarted));
+          window.localStorage.removeItem(CLAIM_DRAFT_KEY);
+          setSavedClaim(result.claim); setStage('success'); setHasDraft(false);
+          if (!result.idempotentReplay) onSubmitted(result.claim);
+        } else {
+          recordTiming('failure', Math.round(performance.now() - submitStarted));
+          if (result.error === 'DUPLICATE_INVOICE') toast.error(isAr ? 'رقم الفاتورة ده متسجل قبل كده — عدّل الرقم أو افتح السجل.' : t.employee.newClaimForm.duplicateInvoice);
+          else if (result.error === 'DAILY_LIMIT_REACHED') toast.error(t.employee.dailyLimit.reachedDesc);
+          else toast.error(result.error ?? t.employee.newClaimForm.toastError);
+        }
+      } catch {
+        recordTiming('failure', Math.round(performance.now() - submitStarted));
+        toast.error(isAr ? 'المسودة محفوظة على الجهاز، هنبعتها لما النت يرجع.' : 'Draft saved on this device; retry when online.');
+      } finally { submittingRef.current = false; }
+    });
+  }, [consent, draft, enabledFeatures, isAr, onSubmitted, phone, recordTiming, t, timezone]);
 
-  if (!hasAnyFeature) {
+  useEffect(() => {
+    if (!online || stage !== 'review' || !hasDraft) return;
+    // One gentle retry when connectivity returns; idempotency makes it safe.
+    const timer = window.setTimeout(() => { if (draft.expectedClientName.trim().length > 1 && draft.invoiceNumber.trim()) submit(); }, 800);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- retry only on reconnect
+  }, [online]);
+
+  async function sendWhatsAppAfterSave() {
+    if (!savedClaim) return;
+    setWaState('sending');
+    const result = await sendClaimWhatsAppInvite(savedClaim.id).catch(() => ({ success: false }));
+    setWaState(result.success ? 'sent' : 'failed');
+    if (!result.success && phone.trim() && consent && googleReviewUrl) {
+      const message = isAr ? `شكراً لزيارتك. إذا رغبت، شارك تقييمك الصادق على جوجل:\n${googleReviewUrl}` : `Thank you for visiting. If you wish, share your honest Google review:\n${googleReviewUrl}`;
+      window.open(`https://wa.me/${formatPhone(phone)}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
+    }
+  }
+
+  const isValid = draft.expectedClientName.trim().length > 1 && draft.invoiceNumber.trim().length > 0 && remaining > 0;
+  const fieldClass = (field: string) => uncertain(field) ? 'border-amber-500 ring-2 ring-amber-500/25' : '';
+
+  if (stage === 'success' && savedClaim) {
     return (
-      <div className="rounded-2xl border border-dashed border-zinc-300 bg-white/50 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:bg-zinc-900/40">
-        {t.employee.newClaimForm.noFeaturesEnabled}
-      </div>
+      <section className="space-y-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-5" aria-live="polite">
+        <div className="flex items-start gap-3">
+          <CheckCircle2 className="mt-0.5 h-7 w-7 shrink-0 text-emerald-600" />
+          <div>
+            <h2 className="text-lg font-extrabold">{isAr ? 'اتسجلت المطالبة' : 'Claim saved'}</h2>
+            <p className="text-sm text-zinc-600 dark:text-zinc-300">{claimStatusMessage(savedClaim.status, isAr)}</p>
+            <p className="mt-2 text-sm">{isAr ? 'رقم الفاتورة' : 'Invoice'}: <strong>{savedClaim.invoice_number}</strong></p>
+            {savedClaim.verification_code && <p className="text-sm">{isAr ? 'كود التحقق' : 'Verification code'}: <strong>{savedClaim.verification_code}</strong></p>}
+          </div>
+        </div>
+        {enabledFeatures.whatsapp_link && consent && phone.trim() && (
+          <Button type="button" onClick={sendWhatsAppAfterSave} disabled={waState === 'sending' || waState === 'sent'} className="min-h-12 w-full gap-2 bg-emerald-600 text-white hover:bg-emerald-700">
+            {waState === 'sending' ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageCircle className="h-4 w-4" />}
+            {waState === 'sent' ? (isAr ? 'اتبعتت دعوة واتساب' : 'WhatsApp invite sent') : waState === 'failed' ? (isAr ? 'حاول واتساب تاني' : 'Retry WhatsApp') : (isAr ? 'إرسال دعوة واتساب (اختياري)' : 'Send WhatsApp invite (optional)')}
+          </Button>
+        )}
+        {enabledFeatures.qr_gateway && googleReviewUrl && <p className="flex gap-2 text-xs text-zinc-500"><QrCode className="h-4 w-4 shrink-0" />{isAr ? 'اعرض رابط التقييم على العميل من صفحة الفرع؛ مسح QR ليس وسيلة تحقق.' : 'Show the review link from the branch page; QR is not verification.'}</p>}
+        <Button type="button" onClick={discardDraft} className="min-h-12 w-full bg-orange-500 font-bold text-white hover:bg-orange-600">{isAr ? 'تسجيل مطالبة تانية' : 'Record another claim'}</Button>
+      </section>
     );
   }
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3 }}
-      className="space-y-5 rounded-2xl border border-white/20 bg-white/60 p-5 shadow-xl backdrop-blur-xl dark:border-white/10 dark:bg-zinc-900/60"
-    >
+    <section className="space-y-4 rounded-2xl border border-white/20 bg-white/60 p-5 shadow-xl backdrop-blur-xl dark:border-white/10 dark:bg-zinc-900/60">
       <div>
-        <h2 className="text-lg font-extrabold text-zinc-900 dark:text-white">{t.employee.newClaimForm.title}</h2>
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">{t.employee.newClaimForm.subtitle}</p>
+        <h2 className="text-lg font-extrabold">{t.employee.newClaimForm.title}</h2>
+        <p className="text-sm text-zinc-500">{isAr ? 'صوّر، راجع، وأكد — في شاشة واحدة.' : 'Photograph, review, confirm — on one screen.'}</p>
       </div>
-
-      <div aria-live="polite" className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/90 px-3.5 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-800/50">
-        <div className="flex items-center gap-2">
-          <MapPin className="h-4 w-4 shrink-0 text-orange-500" />
-          {gps.status === 'loading' && (
-            <span className="font-medium text-amber-600 dark:text-amber-400">
-              جاري تحديد موقعك الجغرافي (GPS)...
-            </span>
-          )}
-          {gps.status === 'success' && (
-            <span className="font-bold text-emerald-600 dark:text-emerald-400">
-              المنطقة الحالية (Zone): {gps.zone}
-            </span>
-          )}
-          {gps.status === 'error' && (
-            <span className="font-medium text-rose-500">
-              {isAr ? 'تعذر تحديد الموقع — يمكنك المتابعة بدونه' : 'Location unavailable — you can continue without it'}
-            </span>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={detectLocation}
-          title="تحديث الموقع الجغرافي"
-          className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2 py-1 text-[11px] font-semibold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
-        >
-          <RefreshCw className={`h-3 w-3 ${gps.status === 'loading' ? 'animate-spin' : ''}`} />
-          <span>تحديث</span>
-        </button>
-      </div>
-
-      <div className="space-y-2">
-        <Label htmlFor="claim-client-name">{t.employee.newClaimForm.clientName}</Label>
-        <Input
-          id="claim-client-name"
-          autoComplete="off"
-          value={form.expectedClientName}
-          onChange={(e) => setForm((f) => ({ ...f, expectedClientName: e.target.value }))}
-          placeholder={t.employee.newClaimForm.clientNamePlaceholder}
-        />
-      </div>
-
-      <div className="grid grid-cols-2 gap-3">
-        <div className="space-y-2">
-          <Label htmlFor="claim-invoice-number">{t.employee.newClaimForm.invoiceNumber}</Label>
-          <Input
-            id="claim-invoice-number"
-            value={form.invoiceNumber}
-            onChange={(e) => setForm((f) => ({ ...f, invoiceNumber: e.target.value }))}
-            placeholder={t.employee.newClaimForm.invoiceNumberPlaceholder}
-          />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="claim-invoice-time">{t.employee.newClaimForm.invoiceTimestamp}</Label>
-          <Input
-            id="claim-invoice-time"
-            type="datetime-local"
-            value={form.invoiceTimestamp}
-            onChange={(e) => setForm((f) => ({ ...f, invoiceTimestamp: e.target.value }))}
-          />
-        </div>
-      </div>
-
-      {enabledFeatures.quick_tags && (
-        <div className="space-y-2">
-          <Label>{t.employee.newClaimForm.quickTagsLabel}</Label>
-          <div className="flex flex-wrap gap-2">
-            {QUICK_TAG_KEYS.map((key) => (
-              <button
-                type="button"
-                key={key}
-                onClick={() => toggleTag(key)}
-                className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
-                  form.selectedTags.includes(key)
-                    ? 'border-orange-500 bg-orange-500 text-white'
-                    : 'border-zinc-300 bg-white text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
-                }`}
-              >
-                {t.employee.newClaimForm.quickTagsOptions[key]}
-              </button>
-            ))}
-          </div>
+      {!online && <p className="flex items-center gap-2 rounded-xl bg-amber-500/15 px-3 py-2 text-sm font-semibold text-amber-700 dark:text-amber-300"><WifiOff className="h-4 w-4" />{isAr ? 'المسودة محفوظة على الجهاز، هنبعتها لما النت يرجع.' : 'Draft saved on this device; it will retry when online.'}</p>}
+      {hasDraft && stage === 'start' && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-orange-500/30 bg-orange-500/10 px-3 py-2 text-sm">
+          <span>{isAr ? 'في مسودة محفوظة على الجهاز.' : 'A draft is saved on this device.'}</span>
+          <span className="flex gap-2">
+            <button type="button" className="font-extrabold text-orange-600 underline" onClick={() => setStage('review')}>{isAr ? 'استكمال' : 'Resume'}</button>
+            <button type="button" aria-label={isAr ? 'حذف المسودة' : 'Delete draft'} className="text-zinc-500" onClick={discardDraft}><Trash2 className="h-4 w-4" /></button>
+          </span>
         </div>
       )}
 
-      {enabledFeatures.voice_notes && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <Label>{t.employee.newClaimForm.voiceNotesLabel}</Label>
-            <button
-              type="button"
-              onClick={toggleVoiceRecording}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
-                isRecording
-                  ? 'animate-pulse bg-rose-500 text-white'
-                  : 'bg-orange-500/15 text-orange-600 hover:bg-orange-500/25 dark:text-orange-400'
-              }`}
-            >
-              {isRecording ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-              <span>{isRecording ? (isAr ? 'إيقاف التسجيل' : 'Stop') : (isAr ? 'تسجيل صوتي 🎙️' : 'Voice Input')}</span>
-            </button>
-          </div>
-          <Textarea
-            value={form.voiceTranscript}
-            onChange={(e) => setForm((f) => ({ ...f, voiceTranscript: e.target.value }))}
-            placeholder={t.employee.newClaimForm.voiceNotesPlaceholder}
-            rows={3}
-          />
-        </div>
-      )}
-
-      {enabledFeatures.promo_codes && (
-        <p className="rounded-xl border border-zinc-200/80 bg-zinc-50/90 px-3.5 py-2.5 text-[11px] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-800/50 dark:text-zinc-400">
-          {isAr
-            ? 'كود التحقق يُولَّد تلقائيًا من النظام عند إرسال المطالبة، ولا يُدخل يدويًا.'
-            : 'The verification code is generated by the system when the claim is submitted; it is never typed in.'}
-        </p>
-      )}
-
-      {enabledFeatures.ocr_scanner && (
-        <div className="space-y-2">
-          <Label>{t.employee.newClaimForm.ocrLabel}</Label>
-          <OcrCaptureButton
-            onExtracted={(data) =>
-              setForm((f) => ({
-                ...f,
-                ocrCapturedName: data.ocr_captured_name ?? f.ocrCapturedName,
-                invoiceNumber: data.invoice_number ?? f.invoiceNumber,
-                invoiceTimestamp: data.invoice_timestamp
-                  ? new Date(data.invoice_timestamp).toISOString().slice(0, 16)
-                  : f.invoiceTimestamp,
-              }))
-            }
-          />
-          <Input
-            value={form.ocrCapturedName}
-            onChange={(e) => setForm((f) => ({ ...f, ocrCapturedName: e.target.value }))}
-            placeholder={t.employee.newClaimForm.ocrPlaceholder}
-          />
-        </div>
-      )}
-
-      {enabledFeatures.qr_gateway && googleReviewUrl && (
-        <div className="space-y-2">
-          <Label>{t.employee.newClaimForm.qrLabel}</Label>
-          <p className="flex items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
-            <QrCode className="h-4 w-4 shrink-0" aria-hidden />
-            <span>
-              {isAr
-                ? 'اعرض رابط التقييم على العميل من صفحة الفرع؛ مسح QR ليس وسيلة تحقق من المطالبة.'
-                : 'Show the review link to the client from the branch page; a QR scan is not claim verification.'}
-            </span>
-          </p>
-        </div>
-      )}
-
-      {enabledFeatures.whatsapp_link && (
-        <div className="space-y-2">
-          <Label htmlFor="claim-client-phone">{t.employee.newClaimForm.whatsappLabel}</Label>
-          <div className="flex gap-2">
-            <Input
-              id="claim-client-phone"
-              type="tel"
-              autoComplete="off"
-              value={form.clientPhone}
-              onChange={(e) => setForm((f) => ({ ...f, clientPhone: e.target.value }))}
-              placeholder="01012345678"
-              className="flex-1"
+      {stage === 'start' && (
+        <div className="space-y-3">
+          {enabledFeatures.ocr_scanner ? (
+            <OcrCaptureButton
+              onStarted={() => { startedRef.current = Date.now(); }}
+              onManual={() => setStage('review')}
+              onExtracted={(data, previewUrl, durationMs) => {
+                ocrMsRef.current = durationMs; setPreview(previewUrl);
+                setDraft((d) => ({ ...d, ...applyOcrToDraft(d, data, timezone) }));
+                setStage('review');
+              }}
             />
-            <Button
-              type="button"
-              onClick={() => openWhatsAppChat(form.clientPhone, form.expectedClientName)}
-              disabled={!form.clientConsent || form.clientPhone.trim().length < 10}
-              className="shrink-0 gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700"
-            >
-              <MessageCircle className="h-4 w-4" />
-              <span>{isAr ? 'إرسال واتساب' : 'WhatsApp'}</span>
+          ) : null}
+          <Button type="button" variant="outline" className="min-h-12 w-full gap-2 font-bold" onClick={() => { startedRef.current = Date.now(); setStage('review'); }}>
+            <PencilLine className="h-4 w-4" />{isAr ? 'إدخال يدوي' : 'Manual entry'}
+          </Button>
+        </div>
+      )}
+
+      {stage === 'review' && (
+        <div className="space-y-4 pb-20">
+          {preview && // eslint-disable-next-line @next/next/no-img-element -- local compressed preview
+            <img src={preview} alt={isAr ? 'صورة الفاتورة' : 'Invoice photo'} className="max-h-40 w-full rounded-xl object-cover" />}
+          {draft.ocrConfidence !== null && <p className="text-xs font-semibold text-zinc-500">{isAr ? `ثقة القراءة ${draft.ocrConfidence}% — راجع الحقول المميزة بس.` : `OCR confidence ${draft.ocrConfidence}% — review highlighted fields only.`}</p>}
+          <div className="space-y-2">
+            <Label htmlFor="claim-client-name">{t.employee.newClaimForm.clientName}{uncertain('expectedClientName') && <span className="text-amber-600"> — {isAr ? 'راجع الحقل ده' : 'review this field'}</span>}</Label>
+            <Input id="claim-client-name" autoComplete="off" className={fieldClass('expectedClientName')} value={draft.expectedClientName} onChange={(e) => update({ expectedClientName: e.target.value, uncertainFields: draft.uncertainFields.filter((x) => x !== 'expectedClientName') })} placeholder={t.employee.newClaimForm.clientNamePlaceholder} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="claim-invoice-number">{t.employee.newClaimForm.invoiceNumber}{uncertain('invoiceNumber') && <span className="text-amber-600"> — {isAr ? 'راجع الحقل ده' : 'review this field'}</span>}</Label>
+            <Input id="claim-invoice-number" inputMode="text" className={fieldClass('invoiceNumber')} value={draft.invoiceNumber} onChange={(e) => update({ invoiceNumber: e.target.value, uncertainFields: draft.uncertainFields.filter((x) => x !== 'invoiceNumber') })} placeholder={t.employee.newClaimForm.invoiceNumberPlaceholder} />
+          </div>
+          <button type="button" className="text-sm font-bold text-orange-600 underline" onClick={() => setShowTime((v) => !v)}>{isAr ? 'تعديل وقت الفاتورة' : 'Edit invoice time'}</button>
+          {showTime && (
+            <div className="space-y-2">
+              <Label htmlFor="claim-invoice-time">{t.employee.newClaimForm.invoiceTimestamp}</Label>
+              <Input id="claim-invoice-time" type="datetime-local" className={fieldClass('invoiceTimestamp')} value={draft.invoiceTimestamp} onChange={(e) => update({ invoiceTimestamp: e.target.value })} />
+            </div>
+          )}
+
+          <button type="button" aria-expanded={showOptional} className="flex w-full items-center justify-between rounded-xl border border-zinc-200 px-3 py-3 text-sm font-bold dark:border-zinc-800" onClick={() => setShowOptional((v) => !v)}>
+            <span>{isAr ? 'إضافة تفاصيل اختيارية' : 'Add optional details'}</span>
+            <ChevronDown className={`h-4 w-4 transition ${showOptional ? 'rotate-180' : ''}`} />
+          </button>
+          {showOptional && (
+            <div className="space-y-4">
+              {enabledFeatures.quick_tags && (
+                <div className="space-y-2"><Label>{t.employee.newClaimForm.quickTagsLabel}</Label><div className="flex flex-wrap gap-2">
+                  {QUICK_TAG_KEYS.map((key) => <button type="button" key={key} onClick={() => toggleTag(key)} className={`min-h-11 rounded-full border px-3 text-xs font-semibold ${draft.selectedTags.includes(key) ? 'border-orange-500 bg-orange-500 text-white' : 'border-zinc-300 bg-white text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'}`}>{t.employee.newClaimForm.quickTagsOptions[key]}</button>)}
+                </div></div>
+              )}
+              {enabledFeatures.voice_notes && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between"><Label>{t.employee.newClaimForm.voiceNotesLabel}</Label>
+                    <button type="button" onClick={toggleVoice} className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-bold ${isRecording ? 'animate-pulse bg-rose-500 text-white' : 'bg-orange-500/15 text-orange-600'}`}>{isRecording ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}{isRecording ? (isAr ? 'إيقاف' : 'Stop') : (isAr ? 'تسجيل صوتي' : 'Voice')}</button></div>
+                  <Textarea value={draft.voiceTranscript} onChange={(e) => update({ voiceTranscript: e.target.value })} placeholder={t.employee.newClaimForm.voiceNotesPlaceholder} rows={3} />
+                </div>
+              )}
+              {enabledFeatures.whatsapp_link && (
+                <div className="space-y-2">
+                  <Label htmlFor="claim-client-phone">{t.employee.newClaimForm.whatsappLabel}</Label>
+                  <Input id="claim-client-phone" type="tel" autoComplete="off" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="01012345678" />
+                  <label htmlFor="claim-client-consent" className="flex cursor-pointer items-start gap-2 text-xs font-semibold">
+                    <input id="claim-client-consent" type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 h-4 w-4 accent-emerald-600" />
+                    <span>{isAr ? 'وافق العميل صراحة على التواصل عبر واتساب وإرسال رابط التقييم. الرقم لا يُحفظ في المسودة المحلية.' : 'The client explicitly agreed to WhatsApp contact. The number is not stored in the local draft.'}</span>
+                  </label>
+                </div>
+              )}
+              <p className="text-[11px] text-zinc-500">{isAr ? 'الموقع اختياري ويُطلب عند الإرسال فقط بدقة مخفضة، ورفضه لا يمنع الحفظ.' : 'Location is optional, requested only on submit at reduced precision, and refusal never blocks saving.'}</p>
+            </div>
+          )}
+
+          <div className="fixed inset-x-0 bottom-16 z-30 mx-auto w-full max-w-xl px-4 sm:bottom-4">
+            <Button type="button" onClick={submit} disabled={!isValid || isPending} className="min-h-14 w-full gap-2 bg-orange-500 text-base font-extrabold text-white shadow-xl hover:bg-orange-600">
+              {isPending ? <Loader2 className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5" />}
+              {isPending ? t.employee.newClaimForm.submitting : (isAr ? 'تأكيد وإرسال' : 'Confirm and send')}
             </Button>
           </div>
-          <label htmlFor="claim-client-consent" className="flex cursor-pointer items-start gap-2 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
-            <input
-              id="claim-client-consent"
-              type="checkbox"
-              checked={form.clientConsent}
-              onChange={(e) => setForm((f) => ({ ...f, clientConsent: e.target.checked }))}
-              className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-600"
-            />
-            <span>
-              {isAr
-                ? 'وافق العميل صراحة على التواصل معه عبر واتساب وإرسال رابط التقييم.'
-                : 'The client explicitly agreed to be contacted on WhatsApp with the review link.'}
-            </span>
-          </label>
-          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-            {isAr
-              ? 'لن يُحفظ الرقم ولن تُفتح محادثة واتساب دون موافقة العميل. الموقع يُحفظ بدقة مخفضة (نحو كيلومتر) فقط.'
-              : 'The number is not saved and no WhatsApp chat opens without client consent. Location is stored at reduced (~1 km) precision only.'}
-          </p>
         </div>
       )}
-
-      <Button
-        onClick={handleSubmit}
-        disabled={!isValid || isPending}
-        className="w-full gap-2 bg-orange-500 text-white hover:bg-orange-600"
-      >
-        {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-        {isPending ? t.employee.newClaimForm.submitting : t.employee.newClaimForm.submit}
-      </Button>
-    </motion.div>
+    </section>
   );
 }

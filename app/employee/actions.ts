@@ -16,6 +16,7 @@ import {
 } from '@/lib/security/validation';
 import { sendAutomatedCompanyWhatsApp } from '@/lib/whatsapp/send-invite';
 import type { EnabledFeatures, PreClaim, Profile } from '@/lib/types/database';
+import { isUuid } from '@/lib/employee/claim-flow';
 
 interface LeaderboardEntry {
   profile_id: string;
@@ -29,7 +30,7 @@ interface LeaderboardEntry {
  * phone, no precise GPS, no device hash, no voice transcript echo.
  */
 const EMPLOYEE_CLAIM_COLUMNS =
-  'id, company_id, employee_id, expected_client_name, invoice_number, invoice_timestamp, verification_code, service_notes, quick_tags, ocr_captured_name, qr_scanned_at, location_zone, status, matched_at, created_at';
+  'id, company_id, employee_id, expected_client_name, invoice_number, invoice_timestamp, verification_code, service_notes, quick_tags, ocr_captured_name, qr_scanned_at, location_zone, status, matched_at, client_submission_id, created_at';
 
 const PLACE_ID_PATTERN = /^[A-Za-z0-9_-]{10,255}$/;
 const COORDINATE_LIKE = /^-?\d{1,3}\.\d{3,}\s*,\s*-?\d{1,3}\.\d{3,}$/;
@@ -90,6 +91,8 @@ export async function getEmployeeBundle(): Promise<{
   enabledFeatures?: EnabledFeatures;
   maxDailyClaims?: number;
   todayClaimsCount?: number;
+  timezone?: string;
+  googleReviewUrl?: string | null;
   error?: string;
 }> {
   try {
@@ -116,6 +119,8 @@ export async function getEmployeeBundle(): Promise<{
       enabledFeatures: featuresOf(company),
       maxDailyClaims: company.max_daily_claims_per_employee,
       todayClaimsCount: typeof count === 'number' ? count : 0,
+      timezone: isValidTimezone(company.timezone) ? company.timezone : 'Africa/Cairo',
+      googleReviewUrl: cleanGoogleUrl(company.google_review_url),
     };
   } catch (err) {
     return { success: false, error: safeError(err, 'Failed to load employee data.') };
@@ -139,7 +144,8 @@ export async function submitPreClaim(input: {
   latitude?: number | null;
   longitude?: number | null;
   locationZone?: string | null;
-}): Promise<{ success: boolean; claim?: PreClaim; whatsappSent?: boolean; error?: string }> {
+  clientSubmissionId?: string | null;
+}): Promise<{ success: boolean; claim?: PreClaim; whatsappSent?: boolean; idempotentReplay?: boolean; error?: string }> {
   try {
     const { adminClient, profile, company } = await requireProfile(['employee']);
     const companyId = profile.company_id as string;
@@ -244,6 +250,22 @@ export async function submitPreClaim(input: {
     // client explicitly consented to contact.
     const storedPhone = features.whatsapp_link && clientConsent ? clientPhone : null;
 
+    const clientSubmissionId = input.clientSubmissionId ?? null;
+    if (clientSubmissionId !== null && !isUuid(clientSubmissionId)) {
+      return { success: false, error: 'Invalid submission id.' };
+    }
+    if (clientSubmissionId) {
+      const { data: existing, error: existingError } = await adminClient
+        .from('pre_claims')
+        .select(EMPLOYEE_CLAIM_COLUMNS)
+        .eq('company_id', companyId)
+        .eq('employee_id', profile.id)
+        .eq('client_submission_id', clientSubmissionId)
+        .maybeSingle();
+      if (existingError) return { success: false, error: safeError(existingError, 'Failed to submit pre-claim.') };
+      if (existing) return { success: true, claim: existing as PreClaim, idempotentReplay: true };
+    }
+
     // --- Daily limit, counted for real in the company's timezone ---
     const maxDaily = company.max_daily_claims_per_employee;
     const { start, end } = todayBounds(company.timezone);
@@ -295,12 +317,23 @@ export async function submitPreClaim(input: {
         latitude,
         longitude,
         location_zone: locationZone,
+        client_submission_id: clientSubmissionId,
         status: 'pending',
       })
       .select(EMPLOYEE_CLAIM_COLUMNS)
       .single();
 
     if (error || !claim) {
+      if (error?.code === '23505' && clientSubmissionId) {
+        const { data: existing } = await adminClient
+          .from('pre_claims')
+          .select(EMPLOYEE_CLAIM_COLUMNS)
+          .eq('company_id', companyId)
+          .eq('employee_id', profile.id)
+          .eq('client_submission_id', clientSubmissionId)
+          .maybeSingle();
+        if (existing) return { success: true, claim: existing as PreClaim, idempotentReplay: true };
+      }
       if (error?.code === '23505') return { success: false, error: 'DUPLICATE_INVOICE' };
       if (error?.message?.includes('Daily claim limit')) {
         return { success: false, error: 'DAILY_LIMIT_REACHED' };
@@ -315,70 +348,10 @@ export async function submitPreClaim(input: {
       return { success: false, error: 'DAILY_LIMIT_REACHED' };
     }
 
-    // --- WhatsApp invite: consent + feature + rate limits required ---
-    let whatsappSent = false;
-    if (storedPhone && clientConsent && features.whatsapp_link) {
-      const [employeeAllowed, phoneAllowed] = await Promise.all([
-        checkRateLimit(adminClient, `whatsapp:emp:${companyId}:${profile.id}`, 20, 3600),
-        checkRateLimit(adminClient, `whatsapp:phone:${hashSecret(storedPhone)}`, 3, 86400),
-      ]);
-      if (employeeAllowed && phoneAllowed) {
-        const { data: companyData } = await adminClient
-          .from('companies')
-          .select('name, google_place_id, google_review_url, whatsapp_phone_number_id, whatsapp_access_token')
-          .eq('id', companyId)
-          .single();
-
-        // Review link only from a clean Google URL or a clean place id —
-        // never from branch JSON stuffed into these columns.
-        const cleanUrl = cleanGoogleUrl(companyData?.google_review_url);
-        const placeId =
-          typeof companyData?.google_place_id === 'string' &&
-          PLACE_ID_PATTERN.test(companyData.google_place_id.trim())
-            ? companyData.google_place_id.trim()
-            : null;
-        const reviewLink =
-          cleanUrl ||
-          (placeId
-            ? `https://search.google.com/local/writereview?placeid=${encodeURIComponent(placeId)}`
-            : null);
-
-        if (reviewLink) {
-          let companyAccessToken: string | null = null;
-          let tokenUsable = true;
-          if (companyData?.whatsapp_access_token) {
-            try {
-              companyAccessToken = decryptSecret(companyData.whatsapp_access_token);
-            } catch (err) {
-              // Encrypted token we cannot decrypt: do not fall back to the
-              // platform number silently.
-              console.error('[ReviewFox] WhatsApp token decrypt failed', err);
-              tokenUsable = false;
-            }
-          }
-          if (tokenUsable) {
-            const waResult = await sendAutomatedCompanyWhatsApp({
-              clientPhone: storedPhone,
-              clientName: expectedClientName,
-              companyName: companyData?.name || company.name || 'ReviewFox',
-              employeeName: profile.full_name || 'فريق العمل',
-              locationZone,
-              latitude: null,
-              longitude: null,
-              googleReviewUrl: reviewLink,
-              verificationCode: features.promo_codes ? verificationCode : null,
-              companyPhoneId: companyData?.whatsapp_phone_number_id || null,
-              companyAccessToken,
-            });
-            whatsappSent = waResult.sent;
-          }
-        }
-      }
-    }
-
+    // WhatsApp is intentionally separate: saving the claim never waits on it.
     revalidatePath('/employee');
     // EMPLOYEE_CLAIM_COLUMNS deliberately omits client_phone and GPS.
-    return { success: true, claim: claim as PreClaim, whatsappSent };
+    return { success: true, claim: claim as PreClaim };
   } catch (err) {
     return { success: false, error: safeError(err, 'Failed to submit pre-claim.') };
   }
@@ -440,5 +413,57 @@ export async function getLeaderboard(): Promise<{
     return { success: true, entries };
   } catch (err) {
     return { success: false, error: safeError(err, 'Leaderboard is unavailable right now.') };
+  }
+}
+
+/** Optional post-save WhatsApp invite. Claim saving never waits on this. */
+export async function sendClaimWhatsAppInvite(claimId: string): Promise<{ success: boolean; sent?: boolean; error?: string }> {
+  try {
+    if (!isUuid(claimId)) return { success: false, error: 'Invalid claim.' };
+    const { adminClient, profile, company } = await requireProfile(['employee']);
+    if (!company) return { success: false, error: 'Company not found.' };
+    const features = featuresOf(company);
+    if (!features.whatsapp_link) return { success: false, error: 'LOCKED_FEATURE' };
+    const companyId = profile.company_id as string;
+    const { data: claim, error } = await adminClient
+      .from('pre_claims')
+      .select('id, expected_client_name, verification_code, client_phone, client_consent, location_zone')
+      .eq('id', claimId).eq('company_id', companyId).eq('employee_id', profile.id).maybeSingle();
+    if (error || !claim) return { success: false, error: 'Claim not found.' };
+    if (!claim.client_phone || claim.client_consent !== true) return { success: false, error: 'CONSENT_REQUIRED' };
+    const [employeeAllowed, phoneAllowed] = await Promise.all([
+      checkRateLimit(adminClient, `whatsapp:emp:${companyId}:${profile.id}`, 20, 3600),
+      checkRateLimit(adminClient, `whatsapp:phone:${hashSecret(claim.client_phone)}`, 3, 86400),
+    ]);
+    if (!employeeAllowed || !phoneAllowed) return { success: false, error: 'RATE_LIMITED' };
+    const { data: companyData } = await adminClient
+      .from('companies')
+      .select('name, google_place_id, google_review_url, whatsapp_phone_number_id, whatsapp_access_token')
+      .eq('id', companyId).single();
+    const cleanUrl = cleanGoogleUrl(companyData?.google_review_url);
+    const placeId = typeof companyData?.google_place_id === 'string' && PLACE_ID_PATTERN.test(companyData.google_place_id.trim())
+      ? companyData.google_place_id.trim() : null;
+    const reviewLink = cleanUrl || (placeId ? `https://search.google.com/local/writereview?placeid=${encodeURIComponent(placeId)}` : null);
+    if (!reviewLink) return { success: false, error: 'REVIEW_LINK_UNAVAILABLE' };
+    let companyAccessToken: string | null = null;
+    if (companyData?.whatsapp_access_token) {
+      try { companyAccessToken = decryptSecret(companyData.whatsapp_access_token); }
+      catch { return { success: false, error: 'WHATSAPP_UNAVAILABLE' }; }
+    }
+    const result = await sendAutomatedCompanyWhatsApp({
+      clientPhone: claim.client_phone,
+      clientName: claim.expected_client_name,
+      companyName: companyData?.name || company.name || 'ReviewFox',
+      employeeName: profile.full_name || 'فريق العمل',
+      locationZone: claim.location_zone,
+      latitude: null, longitude: null,
+      googleReviewUrl: reviewLink,
+      verificationCode: features.promo_codes ? claim.verification_code : null,
+      companyPhoneId: companyData?.whatsapp_phone_number_id || null,
+      companyAccessToken,
+    });
+    return { success: result.sent, sent: result.sent, error: result.sent ? undefined : 'WHATSAPP_UNAVAILABLE' };
+  } catch (err) {
+    return { success: false, error: safeError(err, 'WhatsApp invite failed.') };
   }
 }

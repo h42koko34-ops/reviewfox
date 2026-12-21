@@ -5,6 +5,7 @@ import { motion } from 'framer-motion';
 import { useLanguage } from '@/lib/i18n/language-context';
 import { Badge } from '@/components/ui/badge';
 import type { ClaimStatus, PreClaim } from '@/lib/types/database';
+import { claimStatusMessage } from '@/lib/employee/claim-flow';
 
 const STATUS_COLORS: Record<ClaimStatus, string> = {
   pending: 'border-sky-500/30 bg-sky-500/10 text-sky-600',
@@ -16,7 +17,7 @@ const STATUS_COLORS: Record<ClaimStatus, string> = {
 };
 
 export function ClaimsHistoryList({ claims }: { claims: PreClaim[] }) {
-  const { t } = useLanguage();
+  const { t, dir } = useLanguage();
 
   if (claims.length === 0) {
     return (
@@ -46,6 +47,7 @@ export function ClaimsHistoryList({ claims }: { claims: PreClaim[] }) {
             {t.employee.history.invoiceLabel}: {claim.invoice_number} ·{' '}
             {new Date(claim.created_at).toLocaleDateString()}
           </p>
+          <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{claimStatusMessage(claim.status, dir === 'rtl')}</p>
         </motion.div>
       ))}
     </div>

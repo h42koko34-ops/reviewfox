@@ -88,6 +88,7 @@ export interface PreClaim {
   decided_by?: string | null;
   decided_at?: string | null;
   reward_amount_snapshot?: number | null;
+  client_submission_id?: string | null;
   created_at: string;
 }
 

@@ -1,4 +1,3 @@
-// File: components/employee/ocr-capture-button.tsx
 'use client';
 
 import { useRef, useState } from 'react';
@@ -6,21 +5,15 @@ import { toast } from 'sonner';
 import { Camera, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/lib/i18n/language-context';
-
-interface ExtractedData {
-  ocr_captured_name: string | null;
-  invoice_number: string | null;
-  invoice_timestamp: string | null;
-}
+import type { OcrData } from '@/lib/employee/claim-flow';
 
 interface Props {
-  onExtracted: (result: ExtractedData) => void;
+  onExtracted: (result: OcrData, previewUrl: string, durationMs: number) => void;
+  onManual?: () => void;
+  onStarted?: () => void;
 }
 
-/**
- * ضغط وتصغير صورة الفاتورة الملتقطة بكاميرا الموبايل لتسريع الرفع ومنع خطأ الحجم الكبير
- */
-function compressImageToBase64(file: File): Promise<{ base64: string; mimeType: string }> {
+function compressImage(file: File): Promise<{ base64: string; mimeType: string; previewUrl: string }> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = (e) => {
@@ -28,117 +21,70 @@ function compressImageToBase64(file: File): Promise<{ base64: string; mimeType: 
       img.onload = () => {
         const canvas = document.createElement('canvas');
         const maxDim = 1280;
-        let width = img.width;
-        let height = img.height;
-
-        if (width > height && width > maxDim) {
-          height = Math.round((height * maxDim) / width);
-          width = maxDim;
-        } else if (height > maxDim) {
-          width = Math.round((width * maxDim) / height);
-          height = maxDim;
-        }
-
-        canvas.width = width;
-        canvas.height = height;
+        let width = img.width; let height = img.height;
+        if (width > height && width > maxDim) { height = Math.round((height * maxDim) / width); width = maxDim; }
+        else if (height > maxDim) { width = Math.round((width * maxDim) / height); height = maxDim; }
+        canvas.width = width; canvas.height = height;
         const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          const raw = (e.target?.result as string).split(',')[1] ?? '';
-          resolve({ base64: raw, mimeType: file.type || 'image/jpeg' });
-          return;
-        }
-
+        if (!ctx) { reject(new Error('canvas')); return; }
         ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
-        const base64 = dataUrl.split(',')[1] ?? '';
-        resolve({ base64, mimeType: 'image/jpeg' });
+        const previewUrl = canvas.toDataURL('image/jpeg', 0.72);
+        resolve({ base64: previewUrl.split(',')[1] ?? '', mimeType: 'image/jpeg', previewUrl });
       };
-      img.onerror = () => reject(new Error('Failed to load image.'));
+      img.onerror = () => reject(new Error('image'));
       img.src = e.target?.result as string;
     };
-    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.onerror = () => reject(new Error('read'));
     reader.readAsDataURL(file);
   });
 }
 
-export function OcrCaptureButton({ onExtracted }: Props) {
-  const { t, dir } = useLanguage();
-  const isAr = dir === 'rtl';
+export function OcrCaptureButton({ onExtracted, onManual, onStarted }: Props) {
+  const { dir } = useLanguage(); const isAr = dir === 'rtl';
   const inputRef = useRef<HTMLInputElement>(null);
-  const [isProcessing, setIsProcessing] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const [processing, setProcessing] = useState(false);
+  const [slow, setSlow] = useState(false);
 
   async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    if (file.size > 8 * 1024 * 1024) {
-      toast.error(isAr ? 'حجم الصورة كبير جدًا (الحد 8 ميجابايت)' : 'Image is too large (8 MB max)');
-      return;
-    }
+    const file = event.target.files?.[0]; if (!file) return;
+    if (file.size > 8 * 1024 * 1024) { toast.error(isAr ? 'حجم الصورة كبير جدًا (الحد 8 ميجابايت)' : 'Image is too large (8 MB max)'); return; }
     const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
-    const okType =
-      (head[0] === 0x89 && head[1] === 0x50) || // PNG
-      (head[0] === 0xff && head[1] === 0xd8) || // JPEG
-      (head[0] === 0x52 && head[8] === 0x57); // WebP (RIFF....WEBP)
-    if (!okType) {
-      toast.error(isAr ? 'نوع الصورة غير مدعوم — استخدم PNG أو JPEG أو WebP' : 'Unsupported image type');
-      return;
-    }
-
-    setIsProcessing(true);
+    const ok = (head[0] === 0x89 && head[1] === 0x50) || (head[0] === 0xff && head[1] === 0xd8) || (head[0] === 0x52 && head[8] === 0x57);
+    if (!ok) { toast.error(isAr ? 'نوع الصورة غير مدعوم — استخدم PNG أو JPEG أو WebP' : 'Unsupported image type'); return; }
+    onStarted?.(); setProcessing(true); setSlow(false);
+    const started = performance.now();
+    const slowTimer = window.setTimeout(() => setSlow(true), 6000);
+    const controller = new AbortController(); abortRef.current = controller;
+    const timeout = window.setTimeout(() => controller.abort(), 12000);
     try {
-      const { base64, mimeType } = await compressImageToBase64(file);
-      const response = await fetch('/api/ocr', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageBase64: base64, mimeType }),
-      });
-      const result = await response.json();
-
-      if (!response.ok) {
-        toast.error(isAr ? 'تعذر قراءة الفاتورة، حاول تصويرها بوضوح.' : 'OCR extraction failed.');
-        return;
-      }
-
-      onExtracted(result.data);
-      toast.success(
-        result.data.ocr_captured_name
-          ? `${t.employee.newClaimForm.ocrLabel}: ${result.data.ocr_captured_name}`
-          : isAr
-          ? 'تم استخراج بيانات الفاتورة بنجاح!'
-          : t.employee.newClaimForm.ocrLabel
-      );
+      const { base64, mimeType, previewUrl } = await compressImage(file);
+      const response = await fetch('/api/ocr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ imageBase64: base64, mimeType }), signal: controller.signal });
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result?.data) throw new Error(result?.error || 'ocr');
+      onExtracted(result.data as OcrData, previewUrl, Math.round(performance.now() - started));
     } catch {
-      toast.error(
-        isAr
-          ? 'حدث خطأ أثناء فحص الفاتورة، يرجى المحاولة مرة أخرى.'
-          : 'OCR extraction failed. Please try again.'
-      );
+      toast.error(isAr ? 'تعذر قراءة الفاتورة بسرعة — أكمل يدويًا ومسودتك محفوظة.' : 'OCR was unavailable — continue manually; your draft is saved.');
+      onManual?.();
     } finally {
-      setIsProcessing(false);
+      window.clearTimeout(slowTimer); window.clearTimeout(timeout);
+      setProcessing(false); setSlow(false); abortRef.current = null;
       if (inputRef.current) inputRef.current.value = '';
     }
   }
 
   return (
-    <div>
-      <input
-        ref={inputRef}
-        type="file"
-        accept="image/png,image/jpeg,image/webp" aria-label="تصوير الفاتورة"
-        capture="environment"
-        className="hidden"
-        onChange={handleFileChange}
-      />
-      <Button
-        type="button"
-        variant="outline"
-        disabled={isProcessing}
-        onClick={() => inputRef.current?.click()}
-        className="w-full gap-2 border-dashed"
-      >
-        {isProcessing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
-        {isProcessing ? t.common.loading : t.employee.newClaimForm.ocrPlaceholder}
+    <div className="space-y-2">
+      <input ref={inputRef} type="file" accept="image/png,image/jpeg,image/webp" aria-label={isAr ? 'تصوير الفاتورة' : 'Photograph invoice'} capture="environment" className="hidden" onChange={handleFileChange} />
+      <Button type="button" disabled={processing} onClick={() => inputRef.current?.click()} className="min-h-14 w-full gap-2 bg-orange-500 text-base font-extrabold text-white hover:bg-orange-600">
+        {processing ? <Loader2 className="h-5 w-5 animate-spin" /> : <Camera className="h-5 w-5" />}
+        {processing ? (isAr ? 'بنقرأ الفاتورة…' : 'Reading invoice…') : (isAr ? 'صوّر الفاتورة' : 'Photograph invoice')}
       </Button>
+      {processing && slow && (
+        <button type="button" className="w-full text-sm font-bold text-orange-600 underline" onClick={() => abortRef.current?.abort()}>
+          {isAr ? 'القراءة بطيئة — أكمل يدويًا' : 'Reading is slow — continue manually'}
+        </button>
+      )}
     </div>
   );
 }

@@ -18,6 +18,7 @@ export interface CompanyContext {
   admin_permissions: AdminPermissions | null; max_employees: number;
   current_employees_count: number; max_daily_claims_per_employee: number;
   reward_per_review: number; default_lang: string; name: string; timezone?: string | null;
+  google_review_url?: string | null; google_place_id?: string | null;
 }
 
 const RESTRICTIVE_FEATURES: EnabledFeatures = {
@@ -53,7 +54,7 @@ export async function requireProfile(roles: UserRole[], opts: { requireActiveCom
   if (profile.company_id) {
     const { data } = await adminClient
       .from('companies')
-      .select('id, name, status, enabled_features, admin_permissions, max_employees, current_employees_count, max_daily_claims_per_employee, reward_per_review, default_lang, timezone')
+      .select('id, name, status, enabled_features, admin_permissions, max_employees, current_employees_count, max_daily_claims_per_employee, reward_per_review, default_lang, timezone, google_review_url, google_place_id')
       .eq('id', profile.company_id).single();
     company = (data as CompanyContext | null) ?? null;
     if (!company) throw new Error('FORBIDDEN');

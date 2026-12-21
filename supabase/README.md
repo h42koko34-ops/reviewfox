@@ -324,3 +324,12 @@ snapshot. الرجوع الجزئي الممكن هو استعادة policies/tr
 backup موثق وحذف RPCs الجديدة، لكن ذلك يعيد مخاطر تسريب الأسرار وازدواج
 النقاط؛ لا تفعل ذلك إلا كإجراء طارئ موثق. الجداول والأعمدة الإضافية يمكن
 تركها دون ضرر عادة.
+
+## Employee claim idempotency (2026-12-21)
+
+بعد migration الأمان، طبّق على staging أولًا:
+`migrations/20261221000000_employee_claim_idempotency.sql`.
+تضيف `pre_claims.client_submission_id` وunique index جزئيًا على
+`(company_id, employee_id, client_submission_id)`. إعادة إرسال نفس
+المسودة تعيد claim الموجود بدل إنشاء نسخة ثانية. لا تطبقها على
+Production إلا في نافذة نشر معتمدة بعد نجاح staging وDraft PR.

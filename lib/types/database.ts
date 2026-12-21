@@ -46,6 +46,11 @@ export interface Company {
   google_last_sync_count?: number | null;
   google_sync_started_at?: string | null;
   onboarding_completed_at?: string | null;
+  employee_weekly_goal?: number;
+  inactivity_alert_days?: number;
+  alert_quiet_start?: number;
+  alert_quiet_end?: number;
+  critical_alerts_bypass_quiet?: boolean;
   currency_code?: string | null;
   timezone?: string | null;
   google_review_url: string | null;

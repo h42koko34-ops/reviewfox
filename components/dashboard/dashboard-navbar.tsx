@@ -10,8 +10,9 @@ import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/lib/i18n/language-context';
 import { createClient } from '@/lib/supabase/client';
 import { clearClientCaches } from '@/components/session';
+import { NotificationCenter } from '@/components/alerts/notification-center';
 
-export function DashboardNavbar({ companyName }: { companyName: string }) {
+export function DashboardNavbar({ companyName, initialUnread = 0 }: { companyName: string; initialUnread?: number }) {
   const { theme, setTheme } = useTheme();
   const { language, toggleLanguage, t } = useLanguage();
   const router = useRouter();
@@ -48,6 +49,7 @@ export function DashboardNavbar({ companyName }: { companyName: string }) {
             {companyName} · {t.nav.companyAdmin}
           </span>
 
+          <NotificationCenter initialUnread={initialUnread} />
           <Button variant="ghost" size="icon" onClick={toggleLanguage} aria-label="toggle language">
             <Globe className="h-4 w-4" />
             <span className="ms-1 text-xs font-bold">{language === 'ar' ? 'EN' : 'AR'}</span>

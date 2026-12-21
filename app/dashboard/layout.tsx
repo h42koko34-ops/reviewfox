@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { requireProfile } from '@/lib/server/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
+import { ensureAlertsGenerated, unreadNotificationCount } from '@/lib/server/alerts';
 import { DashboardNavbar } from '@/components/dashboard/dashboard-navbar';
 
 /**
@@ -51,9 +52,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
     redirect('/suspended');
   }
 
+  await ensureAlertsGenerated(ctx.adminClient, ctx.company.id);
+  const unread = await unreadNotificationCount(ctx.adminClient, ctx.profile.id);
+
   return (
     <div className="min-h-screen bg-transparent text-white">
-      <DashboardNavbar companyName={ctx.company.name ?? ''} />
+      <DashboardNavbar companyName={ctx.company.name ?? ''} initialUnread={unread} />
       <main className="relative z-10">{children}</main>
     </div>
   );

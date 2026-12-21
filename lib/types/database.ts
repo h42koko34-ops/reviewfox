@@ -27,6 +27,7 @@ export interface AdminPermissions {
   can_edit_reward_amount: boolean;
   can_view_ai_reasoning: boolean;
   can_view_financials: boolean;
+  can_manage_replies: boolean;
 }
 
 export interface Company {
@@ -52,6 +53,15 @@ export interface Company {
   alert_quiet_end?: number;
   critical_alerts_bypass_quiet?: boolean;
   currency_code?: string | null;
+  ai_replies_enabled?: boolean;
+  reply_kill_switch?: boolean;
+  reply_language?: string;
+  reply_tone?: string;
+  reply_signature?: string | null;
+  reply_contact_channel?: string | null;
+  reply_daily_limit?: number;
+  reply_monthly_limit?: number;
+  reply_monthly_budget_usd?: number;
   timezone?: string | null;
   google_review_url: string | null;
   google_place_id: string | null;
@@ -128,6 +138,11 @@ export interface ActualReview {
   ai_reasoning_ar: string | null;
   ai_reasoning_en: string | null;
   is_suspicious: boolean;
+  owner_reply_comment?: string | null;
+  owner_reply_state?: 'PENDING' | 'APPROVED' | 'REJECTED' | null;
+  owner_reply_update_time?: string | null;
+  owner_reply_policy_violation?: string | null;
+  review_update_time?: string | null;
   created_at: string;
 }
 

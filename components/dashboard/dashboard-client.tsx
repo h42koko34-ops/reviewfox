@@ -16,6 +16,7 @@ import { ManagerReviewQueuePanel } from '@/components/dashboard/manager-review-q
 import { OwnerRoiPanel } from '@/components/dashboard/owner-roi-panel';
 import { ProfileSettingsModal } from '@/components/account/profile-settings-modal';
 import { OnboardingPanel } from '@/components/dashboard/onboarding-panel';
+import { ReviewRepliesPanel } from '@/components/dashboard/review-replies-panel';
 import { googleErrorMessage, type OnboardingState } from '@/lib/onboarding/types';
 
 // Safe company shape only: secret/token columns never reach the client.
@@ -38,7 +39,7 @@ interface DashboardClientProps {
 export function DashboardClient({ company, employees, claims, claimCounts, queueItems, queueTotal, queueCounts, queueMetrics, roiDashboard, roiPreset, onboardingState }: DashboardClientProps) {
   const { t, dir } = useLanguage();
   const isAr = dir === 'rtl';
-  const [activeTab, setActiveTab] = useState<'queue' | 'employees' | 'claims'>((queueCounts?.actionable ?? queueTotal) > 0 ? 'queue' : 'employees');
+  const [activeTab, setActiveTab] = useState<'queue' | 'replies' | 'employees' | 'claims'>((queueCounts?.actionable ?? queueTotal) > 0 ? 'queue' : 'employees');
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -108,7 +109,7 @@ export function DashboardClient({ company, employees, claims, claimCounts, queue
 
       {/* شريط التبويبات الأفقي النظيف */}
       <div className="space-y-5">
-        <div className="inline-grid w-full sm:w-auto grid-cols-3 gap-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 p-1.5 border border-zinc-200/70 dark:border-zinc-800">
+        <div className="inline-grid w-full sm:w-auto grid-cols-4 gap-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 p-1.5 border border-zinc-200/70 dark:border-zinc-800">
           <button
             type="button"
             onClick={() => setActiveTab('queue')}
@@ -119,6 +120,17 @@ export function DashboardClient({ company, employees, claims, claimCounts, queue
             }`}
           >
             {isAr ? 'قائمة القرارات' : 'Decision Queue'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('replies')}
+            className={`rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition ${
+              activeTab === 'replies'
+                ? 'bg-orange-500 text-white shadow-sm'
+                : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800'
+            }`}
+          >
+            {isAr ? 'يحتاج ردًا' : 'Needs Reply'}
           </button>
           <button
             type="button"
@@ -155,6 +167,7 @@ export function DashboardClient({ company, employees, claims, claimCounts, queue
               initialMetrics={queueMetrics}
             />
           )}
+          {activeTab === 'replies' && <ReviewRepliesPanel />}
           {activeTab === 'employees' && (
             <EmployeesPanel company={company} initialEmployees={employees} locations={roiDashboard?.locations ?? []} />
           )}

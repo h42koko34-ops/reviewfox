@@ -10,6 +10,11 @@ export async function ensureAlertsGenerated(
     await adminClient.rpc('generate_notifications', {
       p_company_id: companyId, p_force: false,
     });
+    // Reply follow-ups share dedupe/mute/quiet-hours; pre-migration this
+    // RPC simply errors and is ignored.
+    await adminClient.rpc('generate_reply_notifications', {
+      p_company_id: companyId,
+    });
   } catch {
     // Alerts must never break a page load; the center retries on open.
   }

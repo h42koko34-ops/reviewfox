@@ -6,6 +6,8 @@ import type { Company } from '@/lib/types/database';
 import { getOwnerRoiPlatform } from './actions';
 import { loadGrowthPanel } from '@/lib/server/growth';
 import { GrowthPanel } from '@/components/super-admin/growth-panel';
+import { OpsHealthPanel } from '@/components/super-admin/ops-health-panel';
+import { getOpsHealth } from '@/app/dashboard/expansions-actions';
 
 const PAGE_SIZE = 1000;
 
@@ -21,6 +23,7 @@ export default async function SuperAdminPage({
     requireActiveCompany: false,
   });
 
+  const opsHealth = await getOpsHealth();
   const platformResult = await getOwnerRoiPlatform({
     preset: typeof params.roi === 'string' ? params.roi : '30d',
     from: typeof params.from === 'string' ? params.from : null,
@@ -86,6 +89,7 @@ export default async function SuperAdminPage({
           </p>
         </div>
 
+        {opsHealth.report && <OpsHealthPanel report={opsHealth.report} />}
         {/* الإحصائيات البينتو */}
         <div className="w-full">
           <OverviewBento

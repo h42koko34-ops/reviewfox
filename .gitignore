@@ -41,9 +41,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# generated PWA service worker / workbox files
-/public/sw.js
-/public/sw.js.map
+# public/sw.js is hand-written and committed (item 8); only generated
+# workbox artifacts from the retired next-pwa setup stay ignored.
 /public/workbox-*.js
 /public/workbox-*.js.map
 /public/fallback-*.js

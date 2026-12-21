@@ -4,7 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import type { AdminPermissions, EnabledFeatures, Profile, UserRole } from '@/lib/types/database';
 
 export const PROFILE_COLUMNS =
-  'id, company_id, role, full_name, email, phone, avatar_url, preferred_lang, employee_promo_code, desk_number, location_id, points, fraud_warnings, is_active, created_at';
+  'id, company_id, role, full_name, email, phone, avatar_url, preferred_lang, employee_promo_code, desk_number, location_id, capabilities, branch_scope, points, fraud_warnings, is_active, created_at';
 /** Company columns safe to return to any client. Never add secret/token columns here. */
 export const SAFE_COMPANY_COLUMNS =
   'id, name, status, default_lang, max_employees, current_employees_count, max_daily_claims_per_employee, reward_per_review, google_review_url, google_place_id, google_connected_email, google_connected_at, google_last_sync_at, google_last_sync_status, google_last_sync_count, google_sync_started_at, onboarding_completed_at, currency_code, ai_replies_enabled, reply_kill_switch, reply_language, reply_tone, reply_signature, reply_contact_channel, reply_daily_limit, reply_monthly_limit, reply_monthly_budget_usd, enabled_features, admin_permissions, timezone, created_at';
@@ -60,7 +60,7 @@ export async function requireProfile(roles: UserRole[], opts: { requireActiveCom
   if (profile.company_id) {
     const { data } = await adminClient
       .from('companies')
-      .select('id, name, status, enabled_features, admin_permissions, max_employees, current_employees_count, max_daily_claims_per_employee, reward_per_review, default_lang, timezone, google_review_url, google_place_id, currency_code, google_connected_email, google_last_sync_at, google_last_sync_status')
+      .select('id, name, status, enabled_features, admin_permissions, max_employees, current_employees_count, max_daily_claims_per_employee, reward_per_review, default_lang, timezone, google_review_url, google_place_id, currency_code, google_connected_email, google_last_sync_at, google_last_sync_status, retention_days')
       .eq('id', profile.company_id).single();
     company = (data as CompanyContext | null) ?? null;
     if (!company) throw new Error('FORBIDDEN');

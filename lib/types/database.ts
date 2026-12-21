@@ -82,6 +82,8 @@ export interface Profile {
   employee_promo_code: string | null;
   desk_number: string | null;
   location_id?: string | null;
+  capabilities?: unknown;
+  branch_scope?: string[] | null;
   points: number;
   fraud_warnings: number;
   is_active: boolean;

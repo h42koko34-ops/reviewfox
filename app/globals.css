@@ -181,6 +181,22 @@ th {
 td {
   color: #f1f5f9 !important;
 }
+/* Accessibility (item 9): visible keyboard focus everywhere, and a minimum
+   44px touch target utility for interactive elements. Focus styling only
+   appears for keyboard/assistive navigation (:focus-visible), so pointer
+   visuals are unchanged. prefers-reduced-motion is handled below. */
+:focus-visible {
+  outline: 3px solid var(--fox-500, #f97316);
+  outline-offset: 2px;
+}
+
+@layer utilities {
+  .touch-target {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

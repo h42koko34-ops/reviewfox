@@ -31,7 +31,7 @@ export const viewport: Viewport = {
   themeColor: '#07090e',
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
+  // Zoom stays enabled for accessibility (no maximumScale/userScalable).
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -39,10 +39,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html
       lang="ar"
       dir="rtl"
-      className={`${cairo.variable} ${inter.variable} font-cairo dark`}
+      className={`${cairo.variable} ${inter.variable} font-cairo`}
       suppressHydrationWarning
     >
-      <body suppressHydrationWarning className="min-h-screen text-white antialiased selection:bg-orange-500 selection:text-white">
+      <body suppressHydrationWarning className="min-h-screen bg-background text-foreground antialiased selection:bg-orange-500 selection:text-white">
         <Providers>{children}</Providers>
       </body>
     </html>

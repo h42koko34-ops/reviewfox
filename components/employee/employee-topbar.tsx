@@ -7,6 +7,7 @@ import { Globe, LogOut, Moon, Sun, Zap } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/lib/i18n/language-context';
 import { createClient } from '@/lib/supabase/client';
+import { clearClientCaches } from '@/components/session';
 
 export function EmployeeTopbar({ fullName, points }: { fullName: string; points: number }) {
   const { theme, setTheme } = useTheme();
@@ -16,6 +17,7 @@ export function EmployeeTopbar({ fullName, points }: { fullName: string; points:
   async function handleLogout() {
     const supabase = createClient();
     await supabase.auth.signOut();
+    await clearClientCaches();
     router.push('/login');
     router.refresh();
   }

@@ -1,23 +1,53 @@
 // File: app/super-admin/page.tsx
-import { createClient } from '@/lib/supabase/server';
+import { SAFE_COMPANY_COLUMNS, requireProfile } from '@/lib/server/auth';
 import { OverviewBento } from '@/components/super-admin/overview-bento';
 import { CompanyControlPanel } from '@/components/super-admin/company-control-panel';
 import type { Company } from '@/lib/types/database';
 
+const PAGE_SIZE = 1000;
+
 export default async function SuperAdminPage() {
-  const supabase = await createClient();
+  // Verified super_admin (the layout also enforces this; the page never
+  // trusts RLS alone for the admin client below).
+  const { adminClient } = await requireProfile(['super_admin'], {
+    requireActiveCompany: false,
+  });
 
   const [
     { count: activeCompanies },
     { count: reviewsMatched },
     { count: fraudBlocked },
-    { data: companies },
   ] = await Promise.all([
-    supabase.from('companies').select('*', { count: 'exact', head: true }).eq('status', 'active'),
-    supabase.from('pre_claims').select('*', { count: 'exact', head: true }).eq('status', 'matched'),
-    supabase.from('pre_claims').select('*', { count: 'exact', head: true }).eq('status', 'fraud_flagged'),
-    supabase.from('companies').select('*').order('created_at', { ascending: false }),
+    adminClient
+      .from('companies')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'active'),
+    adminClient
+      .from('pre_claims')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'matched'),
+    adminClient
+      .from('pre_claims')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'fraud_flagged'),
   ]);
+
+  // Safe columns only — webhook/Google/WhatsApp secrets never reach the
+  // browser. Fully paginated so the list is never silently truncated.
+  const companies: Company[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await adminClient
+      .from('companies')
+      .select(SAFE_COMPANY_COLUMNS)
+      .order('created_at', { ascending: false })
+      .range(from, from + PAGE_SIZE - 1);
+    if (error) {
+      console.error('[ReviewFox] failed to load companies for super-admin', error);
+      break;
+    }
+    companies.push(...((data ?? []) as Company[]));
+    if (!data || data.length < PAGE_SIZE) break;
+  }
 
   return (
     <div className="w-full min-h-screen flex flex-col">
@@ -45,7 +75,7 @@ export default async function SuperAdminPage() {
 
         {/* لوحة التحكم بالشركات */}
         <div className="w-full">
-          <CompanyControlPanel initialCompanies={(companies ?? []) as Company[]} />
+          <CompanyControlPanel initialCompanies={companies} />
         </div>
       </div>
     </div>

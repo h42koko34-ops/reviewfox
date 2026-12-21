@@ -70,6 +70,19 @@ export function OcrCaptureButton({ onExtracted }: Props) {
   async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
+    if (file.size > 8 * 1024 * 1024) {
+      toast.error(isAr ? 'حجم الصورة كبير جدًا (الحد 8 ميجابايت)' : 'Image is too large (8 MB max)');
+      return;
+    }
+    const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+    const okType =
+      (head[0] === 0x89 && head[1] === 0x50) || // PNG
+      (head[0] === 0xff && head[1] === 0xd8) || // JPEG
+      (head[0] === 0x52 && head[8] === 0x57); // WebP (RIFF....WEBP)
+    if (!okType) {
+      toast.error(isAr ? 'نوع الصورة غير مدعوم — استخدم PNG أو JPEG أو WebP' : 'Unsupported image type');
+      return;
+    }
 
     setIsProcessing(true);
     try {
@@ -82,10 +95,7 @@ export function OcrCaptureButton({ onExtracted }: Props) {
       const result = await response.json();
 
       if (!response.ok) {
-        toast.error(
-          result.error ??
-            (isAr ? 'تعذر قراءة الفاتورة، حاول تصويرها بوضوح.' : 'OCR extraction failed.')
-        );
+        toast.error(isAr ? 'تعذر قراءة الفاتورة، حاول تصويرها بوضوح.' : 'OCR extraction failed.');
         return;
       }
 
@@ -114,7 +124,7 @@ export function OcrCaptureButton({ onExtracted }: Props) {
       <input
         ref={inputRef}
         type="file"
-        accept="image/*"
+        accept="image/png,image/jpeg,image/webp" aria-label="تصوير الفاتورة"
         capture="environment"
         className="hidden"
         onChange={handleFileChange}

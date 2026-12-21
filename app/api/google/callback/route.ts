@@ -1,31 +1,72 @@
+// File: app/api/google/callback/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { encryptSecret, sanitizeReturnTo, verifyOAuthState } from '@/lib/security/crypto';
+import { isEmail } from '@/lib/security/validation';
 
-export async function GET(request: NextRequest) {
-  const searchParams = request.nextUrl.searchParams;
-  const code = searchParams.get('code');
-  const rawState = searchParams.get('state');
-  const error = searchParams.get('error');
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
-
-  // فك بيانات رقم الشركة ومسار العودة (لوحة الشركة أو السوبر أدمن)
-  let companyId = rawState || '';
-  let returnTo = '/admin';
-
-  if (rawState) {
+function appBase(request: NextRequest): string {
+  const configured = process.env.NEXT_PUBLIC_APP_URL;
+  if (configured) {
     try {
-      const parsed = JSON.parse(rawState);
-      companyId = parsed.companyId;
-      returnTo = parsed.returnTo || '/admin';
+      const u = new URL(configured);
+      if (u.protocol === 'https:' || u.hostname === 'localhost') return u.origin;
     } catch {
-      companyId = rawState;
+      /* fall through to request origin */
     }
   }
+  return request.nextUrl.origin;
+}
 
-  if (error || !code || !companyId) {
-    return NextResponse.redirect(`${appUrl}${returnTo}?google_error=access_denied`);
+export async function GET(request: NextRequest) {
+  const params = request.nextUrl.searchParams;
+  const base = appBase(request);
+
+  // Only a short-lived HMAC-signed state is accepted; legacy unsigned state
+  // (raw company id / plain JSON) is rejected before anything else happens.
+  let state = null;
+  try {
+    state = verifyOAuthState(params.get('state'));
+  } catch {
+    state = null;
   }
+  if (!state) {
+    return NextResponse.redirect(`${base}/dashboard?google_error=invalid_state`);
+  }
+  const returnTo = sanitizeReturnTo(state.returnTo);
+  const fail = (code: string) => NextResponse.redirect(`${base}${returnTo}?google_error=${code}`);
+
+  const code = params.get('code');
+  if (params.get('error') || !code || code.length > 512) return fail('access_denied');
+
+  // The browser completing the flow must be the same authenticated user who
+  // started it, with authority over that exact company — checked BEFORE any
+  // token exchange or database write.
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: userError,
+  } = await supabase.auth.getUser();
+  if (userError || !user || user.id !== state.userId) return fail('unauthorized');
+
+  const admin = createAdminClient();
+  const { data: profile } = await admin
+    .from('profiles')
+    .select('role, company_id, is_active')
+    .eq('id', user.id)
+    .maybeSingle();
+  const authorized =
+    profile?.is_active !== false &&
+    (profile?.role === 'super_admin' ||
+      (profile?.role === 'company_admin' && profile?.company_id === state.companyId));
+  if (!authorized) return fail('unauthorized');
+
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  if (!clientId || !clientSecret) return fail('server_error');
 
   try {
     const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
@@ -33,53 +74,56 @@ export async function GET(request: NextRequest) {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         code,
-        client_id: process.env.GOOGLE_CLIENT_ID!,
-        client_secret: process.env.GOOGLE_CLIENT_SECRET!,
-        redirect_uri: `${appUrl}/api/google/callback`,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: `${base}/api/google/callback`,
         grant_type: 'authorization_code',
       }),
+      signal: AbortSignal.timeout(15_000),
     });
+    // Token payloads are never logged.
+    const tokenData = (await tokenResponse.json().catch(() => null)) as {
+      access_token?: string;
+      refresh_token?: string;
+    } | null;
+    if (!tokenResponse.ok || !tokenData?.access_token) return fail('token_failed');
 
-    const tokenData = await tokenResponse.json();
-
-    if (!tokenResponse.ok) {
-      console.error('Google Token Error:', tokenData);
-      return NextResponse.redirect(`${appUrl}${returnTo}?google_error=token_failed`);
+    let connectedEmail: string | null = null;
+    try {
+      const userResponse = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (userResponse.ok) {
+        const userData = (await userResponse.json().catch(() => null)) as { email?: unknown } | null;
+        connectedEmail = isEmail(userData?.email) ? userData.email : null;
+      }
+    } catch {
+      connectedEmail = null; // email is informational; connection can proceed
     }
 
-    const userResponse = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
-      headers: { Authorization: `Bearer ${tokenData.access_token}` },
-    });
-    const userData = await userResponse.json();
-
-    const supabaseAdmin = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY!
-    );
-
-    const updatePayload: Record<string, any> = {
-      google_connected_email: userData.email || null,
+    const update: Record<string, unknown> = {
+      google_connected_email: connectedEmail,
       google_connected_at: new Date().toISOString(),
     };
-
     if (tokenData.refresh_token) {
-      updatePayload.google_refresh_token = tokenData.refresh_token;
+      // Encrypted at rest; if the encryption key is missing we fail rather
+      // than ever storing the refresh token in plaintext.
+      update.google_refresh_token = encryptSecret(tokenData.refresh_token);
     }
 
-    const { error: dbError } = await supabaseAdmin
+    const { data: updated, error: dbError } = await admin
       .from('companies')
-      .update(updatePayload)
-      .eq('id', companyId);
-
-    if (dbError) {
-      console.error('Supabase Update Error:', dbError);
-      return NextResponse.redirect(`${appUrl}${returnTo}?google_error=db_error`);
+      .update(update)
+      .eq('id', state.companyId)
+      .select('id');
+    if (dbError || !updated?.length) {
+      console.error('[ReviewFox][google/callback] company update failed.');
+      return fail('db_error');
     }
-
-    // يعيد مدير الشركة إلى لوحة تحكم شركته مباشرة مع رسالة النجاح
-    return NextResponse.redirect(`${appUrl}${returnTo}?google_connected=true`);
+    return NextResponse.redirect(`${base}${returnTo}?google_connected=true`);
   } catch (err) {
-    console.error('OAuth Callback Exception:', err);
-    return NextResponse.redirect(`${appUrl}${returnTo}?google_error=server_error`);
+    console.error('[ReviewFox][google/callback] failed:', err instanceof Error ? err.name : 'unknown');
+    return fail('server_error');
   }
 }

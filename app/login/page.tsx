@@ -31,24 +31,8 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 
-type Stage = 'splash' | 'login';
 type FieldName = 'email' | 'password' | null;
 
-const BLUEPRINT_LINES: {
-  top?: string;
-  left?: string;
-  right?: string;
-  width?: string;
-  height?: string;
-  vertical?: boolean;
-}[] = [
-  { top: '18%', left: '6%', width: '32%', height: '1px' },
-  { top: '82%', right: '6%', width: '32%', height: '1px' },
-  { top: '50%', left: '0%', width: '100%', height: '1px' },
-  { left: '14%', top: '8%', width: '1px', height: '32%', vertical: true },
-  { left: '86%', top: '58%', width: '1px', height: '32%', vertical: true },
-  { left: '50%', top: '0%', width: '1px', height: '100%', vertical: true },
-];
 
 // =========================================================================================
 // Rich 3D "ReviewFox AI Core" Background (Fixed Z-Index + Luxury Warm Amber & Cyber Depth)
@@ -247,13 +231,14 @@ export default function LoginPage() {
     )
   );
 
-  const [stage, setStage] = useState<Stage>('splash');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shakeKey, setShakeKey] = useState(0);
+  const [resetSent, setResetSent] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [focusedField, setFocusedField] = useState<FieldName>(null);
 
   const tiltX = useMotionValue(0);
@@ -264,11 +249,6 @@ export default function LoginPage() {
   const cardRotateX = useTransform(springY, [-1, 1], [6, -6]);
 
   const shakeControls = useAnimationControls();
-
-  useEffect(() => {
-    const timer = setTimeout(() => setStage('login'), 2200);
-    return () => clearTimeout(timer);
-  }, []);
 
   useEffect(() => {
     if (shakeKey === 0) return;
@@ -325,6 +305,21 @@ export default function LoginPage() {
     }
   };
 
+  const handlePasswordReset = async () => {
+    if (!email.trim()) {
+      setError('أدخل بريدك الإلكتروني أولًا ثم اضغط استرجاع كلمة المرور');
+      return;
+    }
+    setResetting(true);
+    setError(null);
+    // Generic response regardless of whether the account exists.
+    await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: `${window.location.origin}/login`,
+    });
+    setResetting(false);
+    setResetSent(true);
+  };
+
   return (
     <div
       onPointerMove={handlePointerMove}
@@ -334,112 +329,6 @@ export default function LoginPage() {
       {/* Fixed: Background now renders at z-0 while parent is bg-transparent */}
       <AICoreBackground />
 
-      <AnimatePresence>
-        {stage === 'splash' ? (
-          // =========================== STAGE 1: BLUEPRINT SPLASH ===========================
-          <motion.div
-            key="splash"
-            className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#07080f]/80 backdrop-blur-md"
-            exit={{ opacity: 0, transition: { duration: 0.5, ease: 'easeInOut' } }}
-          >
-            <div className="pointer-events-none absolute inset-0 overflow-hidden">
-              {BLUEPRINT_LINES.map((ln, i) => (
-                <motion.div
-                  key={i}
-                  className={`absolute ${
-                    ln.vertical ? 'bg-gradient-to-b' : 'bg-gradient-to-r'
-                  } from-transparent via-orange-400/60 to-transparent`}
-                  style={{ top: ln.top, left: ln.left, right: ln.right, width: ln.width, height: ln.height }}
-                  initial={ln.vertical ? { scaleY: 0, opacity: 0 } : { scaleX: 0, opacity: 0 }}
-                  animate={ln.vertical ? { scaleY: 1, opacity: 1 } : { scaleX: 1, opacity: 1 }}
-                  transition={{ duration: 0.8, delay: i * 0.07, ease: [0.16, 1, 0.3, 1] }}
-                />
-              ))}
-            </div>
-
-            <div style={{ perspective: 1200 }} className="relative flex flex-col items-center">
-              <motion.p
-                className="absolute -top-10 font-mono text-[10px] uppercase tracking-[0.3em] text-orange-400/80"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: 0.2, duration: 0.5 }}
-              >
-                Initializing Secure Core
-              </motion.p>
-
-              <div style={{ transformStyle: 'preserve-3d' }} className="relative">
-                <svg
-                  width="180"
-                  height="180"
-                  viewBox="0 0 180 180"
-                  className="drop-shadow-[0_0_35px_rgba(249,115,22,0.55)]"
-                >
-                  <motion.rect
-                    x="10"
-                    y="10"
-                    width="160"
-                    height="160"
-                    rx="42"
-                    fill="rgba(255,255,255,0.04)"
-                    stroke="#F97316"
-                    strokeWidth="2"
-                    initial={{ pathLength: 0, opacity: 0 }}
-                    animate={{ pathLength: 1, opacity: 1 }}
-                    transition={{ duration: 1, ease: 'easeInOut' }}
-                  />
-                </svg>
-
-                <motion.div
-                  layoutId="rf-logo-core"
-                  className="absolute inset-0 flex items-center justify-center"
-                  initial={{ opacity: 0, scale: 0.4, rotateY: 90 }}
-                  animate={{ opacity: 1, scale: 1, rotateY: 0 }}
-                  transition={{ duration: 0.8, delay: 0.45, ease: [0.16, 1, 0.3, 1] }}
-                >
-                  <div className="relative flex h-20 w-20 items-center justify-center rounded-2xl border border-white/25 bg-white/[0.08] shadow-[inset_0_1px_1px_rgba(255,255,255,0.45)] backdrop-blur-xl">
-                    <Image
-                      src="/logo.png"
-                      alt="ReviewFox"
-                      width={52}
-                      height={52}
-                      className="object-contain"
-                      priority
-                    />
-                  </div>
-                </motion.div>
-              </div>
-
-              <motion.h1
-                className="mt-8 text-3xl font-extrabold tracking-tight text-white"
-                initial={{ opacity: 0, y: 14 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.9, duration: 0.5 }}
-              >
-                Review<span className="text-orange-500">Fox</span>
-              </motion.h1>
-
-              <motion.p
-                dir="rtl"
-                className="mt-2 text-sm text-white/65"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 1.1, duration: 0.5 }}
-              >
-                منصة إدارة ومطابقة التقييمات الذكية
-              </motion.p>
-
-              <motion.div className="mt-6 h-[2.5px] w-44 overflow-hidden rounded-full bg-white/10">
-                <motion.div
-                  className="h-full bg-gradient-to-r from-orange-500 to-amber-300"
-                  initial={{ width: '0%' }}
-                  animate={{ width: '100%' }}
-                  transition={{ duration: 1.9, ease: 'easeInOut' }}
-                />
-              </motion.div>
-            </div>
-          </motion.div>
-        ) : (
-          // =========================== STAGE 2: VISIONOS LOGIN CARD ===========================
           <motion.div
             key="login"
             className="relative z-20 flex min-h-[100dvh] flex-col justify-between"
@@ -510,7 +399,7 @@ export default function LoginPage() {
 
                     {/* Email Field */}
                     <div>
-                      <label className="mb-1.5 block text-xs font-bold text-white/80">
+                      <label htmlFor="login-email" className="mb-1.5 block text-xs font-bold text-white/80">
                         البريد الإلكتروني
                       </label>
                       <motion.div
@@ -536,6 +425,7 @@ export default function LoginPage() {
                           }`}
                         />
                         <input
+                          id="login-email"
                           type="email"
                           dir="ltr"
                           required
@@ -552,7 +442,7 @@ export default function LoginPage() {
 
                     {/* Password Field */}
                     <div>
-                      <label className="mb-1.5 block text-xs font-bold text-white/80">كلمة المرور</label>
+                      <label htmlFor="login-password" className="mb-1.5 block text-xs font-bold text-white/80">كلمة المرور</label>
                       <motion.div
                         animate={{
                           translateZ: focusedField === 'password' ? 12 : 0,
@@ -576,6 +466,7 @@ export default function LoginPage() {
                           }`}
                         />
                         <input
+                          id="login-password"
                           type={showPassword ? 'text' : 'password'}
                           dir="ltr"
                           required
@@ -590,8 +481,8 @@ export default function LoginPage() {
                         <button
                           type="button"
                           onClick={() => setShowPassword((v) => !v)}
+                          aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
                           className="shrink-0 text-white/50 transition-colors hover:text-white"
-                          tabIndex={-1}
                         >
                           {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                         </button>
@@ -608,7 +499,7 @@ export default function LoginPage() {
                           className="flex items-center gap-2 overflow-hidden rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2.5 backdrop-blur-xl"
                         >
                           <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
-                          <p className="text-xs font-bold text-rose-200">{error}</p>
+                          <p role="alert" aria-live="polite" className="text-xs font-bold text-rose-200">{error}</p>
                         </motion.div>
                       )}
                     </AnimatePresence>
@@ -652,10 +543,24 @@ export default function LoginPage() {
                       </span>
                     </motion.button>
 
+                    <button
+                      type="button"
+                      onClick={handlePasswordReset}
+                      disabled={resetting}
+                      className="w-full text-center text-xs font-semibold text-white/70 underline-offset-4 transition hover:text-white hover:underline disabled:opacity-60"
+                    >
+                      {resetting ? 'جاري الإرسال…' : 'نسيت كلمة المرور؟ استرجاعها بالبريد'}
+                    </button>
+                    {resetSent && (
+                      <p role="status" aria-live="polite" className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2.5 text-center text-xs font-bold text-emerald-200">
+                        إذا كان هذا البريد مسجلًا، ستصلك رسالة لاسترجاع كلمة المرور.
+                      </p>
+                    )}
+
                     {/* Feature Chips */}
                     <div className="flex items-center justify-center gap-4 pt-3 border-t border-white/10">
                       <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/60">
-                        <MapPin className="h-3.5 w-3.5 text-orange-400" /> مطابقة GPS
+                        <MapPin className="h-3.5 w-3.5 text-orange-400" /> مطابقة التقييمات
                       </div>
                       <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/60">
                         <Star className="h-3.5 w-3.5 text-amber-400" /> تقييمات موثوقة
@@ -671,8 +576,6 @@ export default function LoginPage() {
 
             <div className="h-2" />
           </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }

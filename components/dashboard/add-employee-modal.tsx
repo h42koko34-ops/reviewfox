@@ -50,7 +50,7 @@ export function AddEmployeeModal({ isLocked, lockReason, onCreated }: Props) {
   }
 
   const isValid =
-    form.fullName.trim().length > 1 && /\S+@\S+\.\S+/.test(form.email) && form.password.length >= 8;
+    form.fullName.trim().length > 1 && /\S+@\S+\.\S+/.test(form.email) && form.password.length >= 10;
 
   if (isLocked) {
     const tooltipText =
@@ -58,13 +58,11 @@ export function AddEmployeeModal({ isLocked, lockReason, onCreated }: Props) {
 
     return (
       <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="inline-block">
+        <TooltipTrigger render={<span className="inline-block" />}>
             <Button disabled className="gap-2 opacity-60">
               <Lock className="h-4 w-4" />
               {t.dashboard.employees.addButton}
             </Button>
-          </span>
         </TooltipTrigger>
         <TooltipContent className="max-w-xs text-center">{tooltipText}</TooltipContent>
       </Tooltip>
@@ -73,11 +71,11 @@ export function AddEmployeeModal({ isLocked, lockReason, onCreated }: Props) {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button className="gap-2 bg-orange-500 text-white hover:bg-orange-600">
+      <DialogTrigger
+        render={<Button className="gap-2 bg-orange-500 text-white hover:bg-orange-600" />}
+      >
           <UserPlus className="h-4 w-4" />
           {t.dashboard.employees.addButton}
-        </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>

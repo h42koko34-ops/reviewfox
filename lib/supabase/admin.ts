@@ -1,6 +1,7 @@
 // File: lib/supabase/admin.ts
-// SERVICE-ROLE CLIENT — server-only. Used exclusively for Supabase Auth admin
-// operations (creating/deleting users). Never import this into client code.
+// SERVICE-ROLE CLIENT — bypasses RLS. Server-only; every caller must first
+// verify identity with getUser() and scope queries to the caller's company.
+import 'server-only';
 import { createClient as createSupabaseClient } from '@supabase/supabase-js';
 
 export function createAdminClient() {

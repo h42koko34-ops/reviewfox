@@ -1,200 +1,468 @@
 // File: app/api/cron/sync-google-reviews/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { matchReviewToClaims } from '@/lib/ai/review-matcher';
-import type { ActualReview, ClaimStatus, Company, PreClaim } from '@/lib/types/database';
+import { decisionFor, loadMatchContext, matchReviewToClaims } from '@/lib/ai/review-matcher';
+import { featuresOf } from '@/lib/server/auth';
+import { transitionClaim } from '@/lib/server/claims';
+import { decryptSecret, encryptSecret, timingSafeEqualStr } from '@/lib/security/crypto';
+import { checkRateLimit } from '@/lib/security/rate-limit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+export const maxDuration = 300;
 
-const STAR_RATING_MAP: Record<string, number> = {
-  ONE: 1,
-  TWO: 2,
-  THREE: 3,
-  FOUR: 4,
-  FIVE: 5,
-};
+const STAR_RATING_MAP: Record<string, number> = { ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 };
+const MAX_REVIEW_PAGES_PER_LOCATION = 10; // 50/page => up to 500 reviews/location/run
+const RETRY_UNMATCHED_LIMIT = 10;
+const EXPIRE_LIMIT = 100;
 
-async function getAccessTokenFromRefresh(refreshToken: string): Promise<string | null> {
+type Admin = ReturnType<typeof createAdminClient>;
+
+interface CompanyRow {
+  id: string;
+  status: string;
+  enabled_features: unknown;
+  reward_per_review: number;
+  google_refresh_token: string | null;
+  google_location_name?: string | null;
+}
+
+interface GoogleReview {
+  googleReviewId: string | null;
+  reviewerName: string;
+  reviewText: string;
+  rating: number;
+  reviewDateIso: string;
+}
+
+async function fetchJson(url: string, init: RequestInit, timeoutMs = 15_000) {
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  return { ok: res.ok, status: res.status, data };
+}
+
+/**
+ * Exchange the (decrypted) refresh token. Rotated refresh tokens are stored
+ * encrypted; invalid_grant marks the company disconnected so the UI can ask
+ * for reconnection instead of failing silently forever.
+ */
+async function getAccessToken(
+  admin: Admin,
+  company: CompanyRow,
+): Promise<string | null> {
+  let refreshToken: string | null = null;
   try {
-    const res = await fetch('https://oauth2.googleapis.com/token', {
+    refreshToken = decryptSecret(company.google_refresh_token);
+  } catch {
+    console.error('[ReviewFox][cron] refresh token decrypt failed for a company.');
+    return null;
+  }
+  if (!refreshToken) return null;
+  try {
+    const { ok, data } = await fetchJson('https://oauth2.googleapis.com/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
-        client_id: process.env.GOOGLE_CLIENT_ID!,
-        client_secret: process.env.GOOGLE_CLIENT_SECRET!,
+        client_id: process.env.GOOGLE_CLIENT_ID ?? '',
+        client_secret: process.env.GOOGLE_CLIENT_SECRET ?? '',
         refresh_token: refreshToken,
         grant_type: 'refresh_token',
       }),
     });
-    if (!res.ok) return null;
-    const data = await res.json();
-    return data.access_token || null;
+    if (!ok || typeof data?.access_token !== 'string') {
+      if (data?.error === 'invalid_grant') {
+        // Definitive revocation/expiry: clear connection markers + token.
+        const cleared = await admin
+          .from('companies')
+          .update({ google_refresh_token: null, google_connected_email: null, google_connected_at: null })
+          .eq('id', company.id);
+        if (cleared.error) {
+          await admin.from('companies').update({ google_refresh_token: null }).eq('id', company.id);
+        }
+        console.error('[ReviewFox][cron] Google connection revoked (invalid_grant); company marked disconnected.');
+      }
+      return null;
+    }
+    if (typeof data.refresh_token === 'string' && data.refresh_token) {
+      try {
+        await admin
+          .from('companies')
+          .update({ google_refresh_token: encryptSecret(data.refresh_token) })
+          .eq('id', company.id);
+      } catch {
+        console.error('[ReviewFox][cron] could not store rotated refresh token (encryption key?).');
+      }
+    }
+    return data.access_token;
   } catch {
     return null;
   }
 }
 
-export async function GET(request: NextRequest) {
-  try {
-    // حماية مسار الـ Cron عبر CRON_SECRET في Vercel
-    const authHeader = request.headers.get('authorization');
-    const cronSecret = process.env.CRON_SECRET;
-    if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
-      return NextResponse.json({ error: 'Unauthorized cron request' }, { status: 401 });
-    }
-
-    const supabase = createAdminClient();
-
-    // 1. جلب كل الشركات النشطة التي قامت بربط حساب جوجل
-    const { data: companies, error: compError } = await supabase
-      .from('companies')
-      .select('*')
-      .eq('status', 'active')
-      .not('google_refresh_token', 'is', null);
-
-    if (compError || !companies || companies.length === 0) {
-      return NextResponse.json({ success: true, message: 'No connected active companies found.', synced: 0 });
-    }
-
-    let totalNewReviewsSynced = 0;
-
-    for (const rawCompany of companies) {
-      const company = rawCompany as Company & {
-        google_refresh_token?: string | null;
-        google_location_name?: string | null;
-      };
-
-      if (!company.google_refresh_token) continue;
-
-      const accessToken = await getAccessTokenFromRefresh(company.google_refresh_token);
-      if (!accessToken) continue;
-
-      // جلب الحسابات والمواقع من Google Business Profile
-      let locationPath = company.google_location_name;
-
-      if (!locationPath) {
-        const accountsRes = await fetch('https://mybusinessaccountmanagement.googleapis.com/v1/accounts', {
+/** All locations for the connected Google account(s), paginated. */
+async function discoverLocations(accessToken: string): Promise<string[]> {
+  const locations: string[] = [];
+  let accountPageToken: string | undefined;
+  do {
+    const url = new URL('https://mybusinessaccountmanagement.googleapis.com/v1/accounts');
+    url.searchParams.set('pageSize', '100');
+    if (accountPageToken) url.searchParams.set('pageToken', accountPageToken);
+    const { ok, data } = await fetchJson(url.toString(), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!ok) break;
+    const accounts = Array.isArray(data?.accounts) ? (data.accounts as { name?: string }[]) : [];
+    for (const account of accounts) {
+      if (!account.name) continue;
+      let locPageToken: string | undefined;
+      do {
+        const locUrl = new URL(
+          `https://mybusinessbusinessinformation.googleapis.com/v1/${account.name}/locations`,
+        );
+        locUrl.searchParams.set('readMask', 'name,title');
+        locUrl.searchParams.set('pageSize', '100');
+        if (locPageToken) locUrl.searchParams.set('pageToken', locPageToken);
+        const loc = await fetchJson(locUrl.toString(), {
           headers: { Authorization: `Bearer ${accessToken}` },
         });
-        const accountsData = await accountsRes.json().catch(() => null);
-        const firstAccountName = accountsData?.accounts?.[0]?.name;
+        if (!loc.ok) break;
+        const locs = Array.isArray(loc.data?.locations) ? (loc.data.locations as { name?: string }[]) : [];
+        for (const l of locs) if (l.name) locations.push(`${account.name}/${l.name}`);
+        locPageToken = typeof loc.data?.nextPageToken === 'string' ? loc.data.nextPageToken : undefined;
+      } while (locPageToken);
+    }
+    accountPageToken = typeof data?.nextPageToken === 'string' ? data.nextPageToken : undefined;
+  } while (accountPageToken);
+  return locations;
+}
 
-        if (firstAccountName) {
-          const locRes = await fetch(
-            `https://mybusinessbusinessinformation.googleapis.com/v1/${firstAccountName}/locations?readMask=name,title`,
-            { headers: { Authorization: `Bearer ${accessToken}` } }
-          );
-          const locData = await locRes.json().catch(() => null);
-          const firstLocationName = locData?.locations?.[0]?.name;
-
-          if (firstLocationName) {
-            locationPath = `${firstAccountName}/${firstLocationName}`;
-          }
-        }
+/**
+ * Location paths to sync: stored google_location_name, any branch rows from
+ * the company_locations table from the migration, plus every
+ * location discovered on the Google account (not just the first).
+ */
+async function locationsForCompany(
+  admin: Admin,
+  company: CompanyRow,
+  accessToken: string,
+): Promise<string[]> {
+  const paths = new Set<string>();
+  if (company.google_location_name) paths.add(company.google_location_name);
+  try {
+    const { data, error } = await admin
+      .from('company_locations')
+      .select('google_location_name')
+      .eq('company_id', company.id);
+    if (!error && Array.isArray(data)) {
+      for (const row of data as { google_location_name?: string | null }[]) {
+        if (row.google_location_name) paths.add(row.google_location_name);
       }
+    }
+  } catch {
+    /* locations table not migrated yet — safe fallback below */
+  }
+  const discovered = await discoverLocations(accessToken).catch(() => [] as string[]);
+  for (const p of discovered) paths.add(p);
+  if (!company.google_location_name && discovered.length) {
+    // Remember a primary location for display/debugging; ignore if the
+    // column does not exist yet.
+    await admin
+      .from('companies')
+      .update({ google_location_name: discovered[0] })
+      .eq('id', company.id)
+      .then(() => undefined, () => undefined);
+  }
+  return [...paths];
+}
 
-      if (!locationPath) continue;
+/** Paginated reviews for one location (newest first), bounded per run. */
+async function fetchLocationReviews(accessToken: string, locationPath: string): Promise<GoogleReview[]> {
+  const reviews: GoogleReview[] = [];
+  let pageToken: string | undefined;
+  for (let page = 0; page < MAX_REVIEW_PAGES_PER_LOCATION; page++) {
+    const url = new URL(`https://mybusiness.googleapis.com/v4/${locationPath}/reviews`);
+    url.searchParams.set('pageSize', '50');
+    if (pageToken) url.searchParams.set('pageToken', pageToken);
+    const { ok, data } = await fetchJson(url.toString(), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!ok) break;
+    const pageReviews = Array.isArray(data?.reviews) ? (data.reviews as Record<string, unknown>[]) : [];
+    for (const g of pageReviews) {
+      const reviewer = (g.reviewer ?? {}) as { displayName?: string };
+      const name = typeof g.name === 'string' ? g.name : '';
+      const createTime = typeof g.createTime === 'string' ? Date.parse(g.createTime) : NaN;
+      reviews.push({
+        googleReviewId:
+          (typeof g.reviewId === 'string' && g.reviewId) ||
+          (name.includes('/reviews/') ? name.split('/reviews/')[1] : null) ||
+          null,
+        reviewerName: (reviewer.displayName ?? '').trim().slice(0, 150) || 'Google User',
+        reviewText: (typeof g.comment === 'string' ? g.comment : '').trim().slice(0, 4000),
+        rating: STAR_RATING_MAP[String(g.starRating)] ?? 5,
+        reviewDateIso: Number.isFinite(createTime) ? new Date(createTime).toISOString() : new Date().toISOString(),
+      });
+    }
+    pageToken = typeof data?.nextPageToken === 'string' ? data.nextPageToken : undefined;
+    if (!pageToken || pageReviews.length === 0) break;
+    // Reviews come newest-first; once a whole page is >90 days old, older
+    // pages cannot match pending claims (30-day window) — stop paging.
+    const oldest = reviews[reviews.length - 1];
+    if (oldest && Date.parse(oldest.reviewDateIso) < Date.now() - 90 * 24 * 60 * 60 * 1000) break;
+  }
+  return reviews;
+}
 
-      // 2. جلب أحدث التقييمات من موقع الشركة على جوجل
-      const reviewsRes = await fetch(
-        `https://mybusiness.googleapis.com/v4/${locationPath}/reviews?pageSize=20`,
-        { headers: { Authorization: `Bearer ${accessToken}` } }
-      );
+/** Run AI matching for a stored/new review and apply the claim decision. */
+async function matchAndApply(
+  admin: Admin,
+  company: CompanyRow,
+  review: { reviewerName: string; reviewText: string; rating: number; reviewDateIso: string },
+) {
+  const { candidateClaims, recentReviews } = await loadMatchContext(admin, company.id, review.reviewDateIso);
+  const aiResult = await matchReviewToClaims({
+    review: {
+      reviewer_name: review.reviewerName,
+      review_text: review.reviewText,
+      rating: review.rating,
+      review_date: review.reviewDateIso,
+    },
+    candidateClaims,
+    enabledFeatures: featuresOf(company),
+    recentReviews,
+  });
+  const decision = decisionFor(aiResult);
+  return { aiResult, decision, matchedClaimId: decision ? aiResult.matched_claim_id : null };
+}
 
-      if (!reviewsRes.ok) continue;
-      const reviewsData = await reviewsRes.json().catch(() => null);
-      const googleReviews: any[] = reviewsData?.reviews ?? [];
+async function applyDecision(
+  admin: Admin,
+  company: CompanyRow,
+  matchedClaimId: string | null,
+  decision: ReturnType<typeof decisionFor>,
+) {
+  if (!decision || !matchedClaimId) return;
+  await transitionClaim(admin, {
+    claimId: matchedClaimId,
+    companyId: company.id,
+    to: decision,
+    actorId: null,
+    rewardPerReview: company.reward_per_review,
+  });
+}
 
-      for (const gReview of googleReviews) {
-        const reviewerName = gReview?.reviewer?.displayName?.trim() || 'Google User';
-        const reviewText = (gReview?.comment || '').trim();
-        const rating = STAR_RATING_MAP[gReview?.starRating] ?? 5;
-        const reviewDateIso = gReview?.createTime
-          ? new Date(gReview.createTime).toISOString()
-          : new Date().toISOString();
+async function syncCompany(admin: Admin, company: CompanyRow): Promise<number> {
+  let synced = 0;
+  const accessToken = await getAccessToken(admin, company);
+  if (!accessToken) return 0;
+  const locations = await locationsForCompany(admin, company, accessToken);
 
-        // التأكد من عدم معالجة نفس التقييم مسبقاً
-        const { data: existing } = await supabase
-          .from('actual_reviews')
-          .select('id')
-          .eq('company_id', company.id)
-          .eq('reviewer_name', reviewerName)
-          .eq('review_date', reviewDateIso)
-          .maybeSingle();
-
-        if (existing) continue;
-
-        // جلب المطالبات المعلقة وآخر التقييمات للمطابقة بالذكاء الاصطناعي
-        const [{ data: pendingClaims }, { data: recentReviews }] = await Promise.all([
-          supabase
-            .from('pre_claims')
-            .select('*')
-            .eq('company_id', company.id)
-            .eq('status', 'pending')
-            .lt('created_at', reviewDateIso)
-            .order('created_at', { ascending: false })
-            .limit(50),
-          supabase
+  for (const locationPath of locations) {
+    let googleReviews: GoogleReview[] = [];
+    try {
+      googleReviews = await fetchLocationReviews(accessToken, locationPath);
+    } catch {
+      console.error('[ReviewFox][cron] location fetch failed; continuing with other locations.');
+      continue;
+    }
+    for (const gReview of googleReviews) {
+      try {
+        // Dedupe by stable Google review id; fall back to name+date for
+        // legacy rows / pre-migration schema.
+        let existing: { id: string; reviewer_name: string | null; review_text: string | null; rating: number | null; matched_claim_id: string | null } | null = null;
+        if (gReview.googleReviewId) {
+          const byId = await admin
             .from('actual_reviews')
-            .select('reviewer_name, review_text, rating, review_date, is_suspicious')
+            .select('id, reviewer_name, review_text, rating, matched_claim_id')
             .eq('company_id', company.id)
-            .order('created_at', { ascending: false })
-            .limit(20),
-        ]);
+            .eq('google_review_id', gReview.googleReviewId)
+            .maybeSingle();
+          if (!byId.error) existing = byId.data;
+        }
+        if (!existing) {
+          const byName = await admin
+            .from('actual_reviews')
+            .select('id, reviewer_name, review_text, rating, matched_claim_id')
+            .eq('company_id', company.id)
+            .eq('reviewer_name', gReview.reviewerName)
+            .eq('review_date', gReview.reviewDateIso)
+            .maybeSingle();
+          existing = byName.data ?? null;
+        }
 
-        const candidateClaims = (pendingClaims ?? []) as PreClaim[];
+        if (existing) {
+          // Reflect edits made on Google; never touch match/points here.
+          const patch: Record<string, unknown> = {};
+          if (existing.reviewer_name !== gReview.reviewerName) patch.reviewer_name = gReview.reviewerName;
+          if ((existing.review_text ?? '') !== gReview.reviewText) patch.review_text = gReview.reviewText;
+          if (existing.rating !== gReview.rating) patch.rating = gReview.rating;
+          if (gReview.googleReviewId) patch.google_review_id = gReview.googleReviewId;
+          if (Object.keys(patch).length) {
+            const upd = await admin
+              .from('actual_reviews')
+              .update(patch)
+              .eq('id', existing.id)
+              .eq('company_id', company.id);
+            if (upd.error && patch.google_review_id) {
+              const { google_review_id: _omit, ...rest } = patch;
+              void _omit;
+              if (Object.keys(rest).length) {
+                await admin.from('actual_reviews').update(rest).eq('id', existing.id).eq('company_id', company.id);
+              }
+            }
+          }
+          continue;
+        }
 
-        const aiResult = await matchReviewToClaims({
-          review: { reviewer_name: reviewerName, review_text: reviewText, rating, review_date: reviewDateIso },
-          candidateClaims,
-          enabledFeatures: company.enabled_features,
-          recentReviews: (recentReviews ?? []) as Pick<
-            ActualReview,
-            'reviewer_name' | 'review_text' | 'rating' | 'review_date' | 'is_suspicious'
-          >[],
-        });
-
-        const validMatchedClaimId =
-          aiResult.matched_claim_id && candidateClaims.some((c) => c.id === aiResult.matched_claim_id)
-            ? aiResult.matched_claim_id
-            : null;
-
-        const { error: insertError } = await supabase.from('actual_reviews').insert({
+        const { aiResult, decision, matchedClaimId } = await matchAndApply(admin, company, gReview);
+        const insertRow: Record<string, unknown> = {
           company_id: company.id,
-          reviewer_name: reviewerName,
-          review_text: reviewText,
-          rating,
-          review_date: reviewDateIso,
-          matched_claim_id: validMatchedClaimId,
+          reviewer_name: gReview.reviewerName,
+          review_text: gReview.reviewText,
+          rating: gReview.rating,
+          review_date: gReview.reviewDateIso,
+          matched_claim_id: matchedClaimId,
           ai_confidence: aiResult.confidence,
           ai_reasoning_ar: aiResult.ai_reasoning_ar,
           ai_reasoning_en: aiResult.ai_reasoning_en,
           is_suspicious: aiResult.is_suspicious,
-        });
-
-        if (insertError) continue;
-        totalNewReviewsSynced += 1;
-
-        if (validMatchedClaimId) {
-          let nextStatus: Extract<ClaimStatus, 'matched' | 'needs_review' | 'fraud_flagged'> = 'needs_review';
-          if (aiResult.is_suspicious) nextStatus = 'fraud_flagged';
-          else if (aiResult.confidence >= 70) nextStatus = 'matched';
-
-          await supabase
-            .from('pre_claims')
-            .update({ status: nextStatus })
-            .eq('id', validMatchedClaimId)
-            .eq('company_id', company.id)
-            .eq('status', 'pending');
+        };
+        if (gReview.googleReviewId) insertRow.google_review_id = gReview.googleReviewId;
+        let { error: insertError } = await admin.from('actual_reviews').insert(insertRow);
+        if (insertError && gReview.googleReviewId && insertError.code !== '23505') {
+          const { google_review_id: _omit, ...withoutId } = insertRow;
+          void _omit;
+          ({ error: insertError } = await admin.from('actual_reviews').insert(withoutId));
         }
+        if (insertError) continue; // duplicate race or DB issue: isolate & move on
+        synced += 1;
+        await applyDecision(admin, company, matchedClaimId, decision);
+      } catch {
+        console.error('[ReviewFox][cron] review sync failed; continuing.');
       }
     }
-
-    return NextResponse.json({ success: true, synced: totalNewReviewsSynced });
-  } catch (err) {
-    console.error('[ReviewFox Cron Error]:', err);
-    return NextResponse.json({ error: 'Cron sync failed' }, { status: 500 });
   }
+
+  // Retry matching for recent reviews that never matched (AI outage, claim
+  // submitted later, earlier low confidence). Bounded per run/company.
+  try {
+    const since = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+    const { data: unmatched } = await admin
+      .from('actual_reviews')
+      .select('id, reviewer_name, review_text, rating, review_date')
+      .eq('company_id', company.id)
+      .is('matched_claim_id', null)
+      .gte('created_at', since)
+      .order('created_at', { ascending: false })
+      .limit(RETRY_UNMATCHED_LIMIT);
+    for (const row of unmatched ?? []) {
+      try {
+        const { aiResult, decision, matchedClaimId } = await matchAndApply(admin, company, {
+          reviewerName: row.reviewer_name ?? 'Google User',
+          reviewText: row.review_text ?? '',
+          rating: row.rating ?? 5,
+          reviewDateIso: row.review_date ?? new Date().toISOString(),
+        });
+        if (!decision || !matchedClaimId) continue;
+        await admin
+          .from('actual_reviews')
+          .update({
+            matched_claim_id: matchedClaimId,
+            ai_confidence: aiResult.confidence,
+            ai_reasoning_ar: aiResult.ai_reasoning_ar,
+            ai_reasoning_en: aiResult.ai_reasoning_en,
+            is_suspicious: aiResult.is_suspicious,
+          })
+          .eq('id', row.id)
+          .eq('company_id', company.id)
+          .is('matched_claim_id', null);
+        await applyDecision(admin, company, matchedClaimId, decision);
+      } catch {
+        console.error('[ReviewFox][cron] unmatched-retry failed; continuing.');
+      }
+    }
+  } catch {
+    console.error('[ReviewFox][cron] unmatched-retry pass failed.');
+  }
+
+  return synced;
+}
+
+/** Expire stale pending claims (>30 days) through the state machine. */
+async function expireStaleClaims(admin: Admin, companyId: string) {
+  try {
+    const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    const { data: stale } = await admin
+      .from('pre_claims')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('status', 'pending')
+      .lt('created_at', cutoff)
+      .limit(EXPIRE_LIMIT);
+    for (const claim of stale ?? []) {
+      await transitionClaim(admin, { claimId: claim.id, companyId, to: 'expired', actorId: null });
+    }
+  } catch {
+    console.error('[ReviewFox][cron] expiry pass failed.');
+  }
+}
+
+export async function GET(request: NextRequest) {
+  // Fail closed: no CRON_SECRET configured => endpoint is disabled.
+  const cronSecret = process.env.CRON_SECRET;
+  if (!cronSecret) {
+    console.error('[ReviewFox][cron] CRON_SECRET is not configured; refusing to run.');
+    return NextResponse.json({ error: 'Cron is not configured.' }, { status: 503 });
+  }
+  const authHeader = request.headers.get('authorization') ?? '';
+  if (!timingSafeEqualStr(authHeader, `Bearer ${cronSecret}`)) {
+    return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
+  }
+
+  const admin = createAdminClient();
+
+  // Run lock: at most one sync per 5-minute window (distributed via the
+  // rate-limit RPC when migrated, bounded in-memory fallback otherwise).
+  if (!(await checkRateLimit(admin, 'cron:sync-google-reviews', 1, 300))) {
+    return NextResponse.json({ success: true, skipped: true, synced: 0 });
+  }
+
+  const columns =
+    'id, status, enabled_features, reward_per_review, google_refresh_token, google_location_name';
+  let { data: companies, error } = await admin
+    .from('companies')
+    .select(columns)
+    .eq('status', 'active')
+    .not('google_refresh_token', 'is', null);
+  if (error) {
+    // google_location_name may not exist pre-migration.
+    const fallback = await admin
+      .from('companies')
+      .select('id, status, enabled_features, reward_per_review, google_refresh_token')
+      .eq('status', 'active')
+      .not('google_refresh_token', 'is', null);
+    companies = fallback.data as typeof companies;
+    error = fallback.error;
+  }
+  if (error) {
+    console.error('[ReviewFox][cron] companies query failed.');
+    return NextResponse.json({ error: 'Cron sync failed.' }, { status: 500 });
+  }
+
+  let totalSynced = 0;
+  let failedCompanies = 0;
+  for (const company of (companies ?? []) as CompanyRow[]) {
+    try {
+      totalSynced += await syncCompany(admin, company);
+    } catch {
+      failedCompanies += 1;
+      console.error('[ReviewFox][cron] company sync failed; continuing with others.');
+    }
+  }
+  // Expiry applies to every active company, not only Google-connected ones.
+  const { data: activeCompanies } = await admin.from('companies').select('id').eq('status', 'active');
+  for (const c of activeCompanies ?? []) {
+    await expireStaleClaims(admin, c.id);
+  }
+  return NextResponse.json({ success: true, synced: totalSynced, failedCompanies });
 }

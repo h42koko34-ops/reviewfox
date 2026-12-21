@@ -1,7 +1,7 @@
 // File: components/super-admin/god-mode-drawer.tsx
 'use client';
 
-import { useEffect, useState, useTransition } from 'react';
+import { useState, useSyncExternalStore, useTransition } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import {
@@ -50,11 +50,8 @@ import {
 import { CompanyEmployeesPanel } from './company-employees-panel';
 
 interface Props {
-  company: Company & {
-    google_connected_email?: string | null;
-    google_refresh_token?: string | null;
-    google_connected_at?: string | null;
-  };
+  // Safe company shape only: secret/token columns never reach the client.
+  company: Company;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onUpdated: (company: Company) => void;
@@ -157,7 +154,7 @@ export function GodModeDrawer({
   const { t, dir } = useLanguage();
   const isAr = dir === 'rtl';
 
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(() => () => {}, () => true, () => false);
   const [activeTab, setActiveTab] = useState(initialTab);
   const [features, setFeatures] = useState<EnabledFeatures>(company.enabled_features);
   const [permissions, setPermissions] = useState<AdminPermissions>(company.admin_permissions);
@@ -175,16 +172,16 @@ export function GodModeDrawer({
   );
 
   const [isPending, startTransition] = useTransition();
+  // Shown exactly once after generation/rotation; never persisted client-side.
+  const [webhookSecretOnce, setWebhookSecretOnce] = useState<string | null>(null);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
-  useEffect(() => {
+  // Sync local form state when a different company/tab is opened.
+  const syncKey = `${company.id}:${initialTab}:${open}`;
+  const [syncedKey, setSyncedKey] = useState(syncKey);
+  if (syncKey !== syncedKey) {
+    setSyncedKey(syncKey);
     setActiveTab(initialTab);
-  }, [initialTab, open]);
-
-  useEffect(() => {
     setFeatures(company.enabled_features);
     setPermissions(company.admin_permissions);
     setCompanyName(company.name);
@@ -195,12 +192,13 @@ export function GodModeDrawer({
       maxDailyClaims: company.max_daily_claims_per_employee,
     });
     setBranches(parseBranches(company.google_review_url, company.google_place_id));
-  }, [company]);
+    setWebhookSecretOnce(null);
+  }
 
   if (!open || !mounted) return null;
 
   const connectedEmail = company.google_connected_email;
-  const isGoogleConnected = Boolean(connectedEmail || company.google_refresh_token);
+  const isGoogleConnected = Boolean(connectedEmail);
 
   function addBranch() {
     setBranches((prev) => [
@@ -305,6 +303,7 @@ export function GodModeDrawer({
 
       if (result.success && result.company) {
         onUpdated(result.company);
+        if (result.webhookSecretOnce) setWebhookSecretOnce(result.webhookSecretOnce);
         toast.success(
           isAr ? 'تم حفظ إعدادات فروع Google بنجاح' : 'Google branches integration saved'
         );
@@ -693,38 +692,53 @@ export function GodModeDrawer({
                 </div>
 
                 <div className="space-y-2">
-                  <Label className="flex items-center gap-1.5 text-xs font-semibold text-zinc-300">
+                  <Label htmlFor="webhook-secret-once" className="flex items-center gap-1.5 text-xs font-semibold text-zinc-300">
                     <KeyRound className="h-3.5 w-3.5 text-orange-500" />
                     {isAr ? 'مفتاح الأمان (Webhook Secret)' : 'Webhook Secret Key'}
                   </Label>
-                  <div className="flex items-center gap-2">
-                    <Input
-                      dir="ltr"
-                      readOnly
-                      value={company.webhook_secret ?? (isAr ? 'غير مُولّد بعد' : 'Not generated yet')}
-                      className="font-mono text-xs bg-zinc-950 border-white/15"
-                    />
-                    {company.webhook_secret && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon"
-                        onClick={() => handleCopy(company.webhook_secret!, 'Webhook Secret')}
-                      >
-                        <Copy className="h-4 w-4" />
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => handleSaveReviewConfig(true)}
-                      disabled={isPending}
-                      className="gap-1.5 shrink-0 text-xs"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      {isAr ? 'توليد مفتاح جديد' : 'Generate Key'}
-                    </Button>
-                  </div>
+                  {webhookSecretOnce ? (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <Input
+                          id="webhook-secret-once"
+                          dir="ltr"
+                          readOnly
+                          value={webhookSecretOnce}
+                          className="font-mono text-xs bg-zinc-950 border-white/15"
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          aria-label={isAr ? 'نسخ مفتاح الأمان' : 'Copy webhook secret'}
+                          onClick={() => handleCopy(webhookSecretOnce, 'Webhook Secret')}
+                        >
+                          <Copy className="h-4 w-4" />
+                        </Button>
+                      </div>
+                      <p role="alert" className="text-[11px] font-semibold text-amber-400">
+                        {isAr
+                          ? 'انسخ المفتاح الآن واحفظه في مكان آمن — لن يظهر مرة أخرى، والمحفوظ عندنا بصمته فقط.'
+                          : 'Copy this secret now and store it safely — it will not be shown again; only its hash is kept.'}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-[11px] text-zinc-400">
+                      {isAr
+                        ? 'المفتاح الحالي غير قابل للعرض (محفوظ كبصمة فقط). ولّد مفتاحًا جديدًا عند الحاجة وسيظهر مرة واحدة.'
+                        : 'The current secret cannot be displayed (only its hash is stored). Generate a new one to see it once.'}
+                    </p>
+                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => handleSaveReviewConfig(true)}
+                    disabled={isPending}
+                    className="gap-1.5 shrink-0 text-xs"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    {isAr ? 'توليد مفتاح جديد' : 'Generate Key'}
+                  </Button>
                 </div>
               </div>
             </div>

@@ -21,7 +21,7 @@ const STATUS_COLORS: Record<ClaimStatus, string> = {
   expired: 'border-zinc-400/30 bg-zinc-400/10 text-zinc-500',
 };
 
-export function ClaimsPanel({ company: _company, initialClaims }: { company: Company; initialClaims: ClaimWithEmployee[] }) {
+export function ClaimsPanel({ initialClaims }: { company: Company; initialClaims: ClaimWithEmployee[] }) {
   const { t } = useLanguage();
   const [claims, setClaims] = useState(initialClaims);
   const [isPending, startTransition] = useTransition();

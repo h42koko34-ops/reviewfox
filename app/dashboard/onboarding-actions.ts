@@ -179,7 +179,15 @@ export async function getOnboardingState(): Promise<{
       };
     }
 
-    const row = companyResult.data as unknown as Record<string, any>;
+    const row = companyResult.data as unknown as {
+      google_refresh_token: string | null; reward_per_review: number;
+      currency_code: string | null; timezone: string | null;
+      google_last_sync_status: 'ok' | 'error' | 'partial' | null;
+      onboarding_completed_at: string | null; max_daily_claims_per_employee: number;
+      google_connected_email: string | null; google_connected_at: string | null;
+      google_last_sync_at: string | null; google_last_sync_count: number | null;
+      google_last_sync_error: string | null;
+    };
     const locations = locationsResult.data ?? [];
     const selectedLocations = locations.filter((l: { google_selected?: boolean }) => l.google_selected).length;
     // Token presence only — the encrypted refresh token never leaves the server.

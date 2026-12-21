@@ -8,6 +8,7 @@ import { getEmployeeBundle } from './actions';
 import { NewClaimForm } from '@/components/employee/new-claim-form';
 import { DailyLimitBanner } from '@/components/employee/daily-limit-banner';
 import { ProfileSettingsModal } from '@/components/account/profile-settings-modal';
+import { EmployeeGoalCard } from '@/components/employee/goal-card';
 
 const CACHE_KEY = 'rf_employee_bundle_cache';
 
@@ -80,6 +81,8 @@ export default function EmployeeNewClaimPage() {
         </div>
         <ProfileSettingsModal />
       </div>
+
+      <EmployeeGoalCard />
 
       <DailyLimitBanner used={data.todayClaimsCount} max={data.maxDailyClaims} />
 

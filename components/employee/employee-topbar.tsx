@@ -8,8 +8,9 @@ import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/lib/i18n/language-context';
 import { createClient } from '@/lib/supabase/client';
 import { clearClientCaches } from '@/components/session';
+import { NotificationCenter } from '@/components/alerts/notification-center';
 
-export function EmployeeTopbar({ fullName, points }: { fullName: string; points: number }) {
+export function EmployeeTopbar({ fullName, points, initialUnread = 0 }: { fullName: string; points: number; initialUnread?: number }) {
   const { theme, setTheme } = useTheme();
   const { language, toggleLanguage, t } = useLanguage();
   const router = useRouter();
@@ -39,6 +40,7 @@ export function EmployeeTopbar({ fullName, points }: { fullName: string; points:
         </div>
 
         <div className="flex items-center gap-1">
+          <NotificationCenter initialUnread={initialUnread} />
           <Button variant="ghost" size="icon" onClick={toggleLanguage} className="h-9 w-9">
             <Globe className="h-4 w-4" />
             <span className="ms-1 text-[10px] font-bold">{language === 'ar' ? 'EN' : 'AR'}</span>

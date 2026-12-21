@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { requireProfile } from '@/lib/server/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
+import { ensureAlertsGenerated, unreadNotificationCount } from '@/lib/server/alerts';
 import { EmployeeTopbar } from '@/components/employee/employee-topbar';
 import { EmployeeBottomNav } from '@/components/employee/employee-bottom-nav';
 
@@ -52,9 +53,12 @@ export default async function EmployeeLayout({ children }: { children: React.Rea
     redirect('/suspended');
   }
 
+  await ensureAlertsGenerated(ctx.adminClient, ctx.company.id);
+  const unread = await unreadNotificationCount(ctx.adminClient, ctx.profile.id);
+
   return (
     <div className="min-h-screen bg-transparent text-white transition-colors pb-24">
-      <EmployeeTopbar fullName={ctx.profile.full_name ?? ''} points={ctx.profile.points} />
+      <EmployeeTopbar fullName={ctx.profile.full_name ?? ''} points={ctx.profile.points} initialUnread={unread} />
       <main className="relative z-10 mx-auto max-w-md px-4 py-6">{children}</main>
       <EmployeeBottomNav />
     </div>

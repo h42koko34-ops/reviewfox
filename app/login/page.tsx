@@ -66,7 +66,7 @@ function AICoreBackground() {
         }}
       />
 
-      {/* 3. Center GPS Radar Concentric Rings (Behind the glass card for true refraction) */}
+      {/* 3. Center concentric rings (Behind the glass card for true refraction) */}
       <div className="absolute left-1/2 top-[52%] -translate-x-1/2 -translate-y-1/2">
         <div className="h-[310px] w-[310px] sm:h-[440px] sm:w-[440px] rounded-full border border-orange-500/20 shadow-[0_0_90px_rgba(249,115,22,0.18)]" />
         <div className="absolute inset-7 rounded-full border border-dashed border-amber-400/25" />
@@ -91,7 +91,7 @@ function AICoreBackground() {
       </div>
 
       {/* 5. Floating 3D Glass Badges & Orbs (Positioned so the login card refracts them) */}
-      {/* ⭐ Top-Right / Top-Left 5-Star Review Badge */}
+      {/* Top-Right / Top-Left review-matching badge (no rating claim) */}
       <div className="absolute right-[5%] sm:right-[16%] top-[18%] sm:top-[20%] animate-float-slow will-change-transform">
         <div className="flex items-center gap-2.5 rounded-2xl border border-amber-400/30 bg-gradient-to-br from-amber-500/20 via-orange-600/15 to-black/40 px-3.5 py-2.5 shadow-[0_10px_40px_rgba(249,115,22,0.3)] backdrop-blur-md">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-zinc-950 shadow-md">
@@ -99,7 +99,7 @@ function AICoreBackground() {
           </div>
           <div dir="rtl" className="text-right">
             <div className="flex items-center gap-1 text-xs font-extrabold text-amber-200">
-              <span>تقييم جوجل 5.0</span>
+              <span>مطابقة تقييمات Google</span>
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
             </div>
             <div className="mt-0.5 flex items-center gap-0.5 text-amber-400">
@@ -113,7 +113,7 @@ function AICoreBackground() {
         </div>
       </div>
 
-      {/* 📍 Middle-Left GPS Radar Pulse Badge */}
+      {/* Middle-Left branch-linking badge */}
       <div className="absolute left-[4%] sm:left-[15%] top-[28%] sm:top-[30%] animate-float-medium will-change-transform">
         <div className="flex items-center gap-2.5 rounded-2xl border border-sky-400/30 bg-gradient-to-br from-sky-500/20 via-cyan-600/10 to-black/40 px-3.5 py-2.5 shadow-[0_10px_40px_rgba(56,189,248,0.25)] backdrop-blur-md">
           <div className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/25 border border-sky-300/40 text-sky-300">
@@ -121,21 +121,21 @@ function AICoreBackground() {
             <MapPin className="h-5 w-5" />
           </div>
           <div dir="rtl" className="text-right">
-            <div className="text-xs font-extrabold text-sky-200">نطاق GPS موثق</div>
-            <p className="text-[10px] text-sky-100/70">ربط الفروع الذكي</p>
+            <div className="text-xs font-extrabold text-sky-200">ربط فروع Google</div>
+            <p className="text-[10px] text-sky-100/70">اختيار فروع صريح ومزامنة مرئية</p>
           </div>
         </div>
       </div>
 
-      {/* 🛡️ Bottom-Left AI Anti-Fraud Shield */}
+      {/* Bottom-Left suspicious-case review shield */}
       <div className="absolute bottom-[13%] left-[8%] sm:left-[18%] animate-float-fast will-change-transform">
         <div className="flex items-center gap-2.5 rounded-2xl border border-emerald-400/30 bg-gradient-to-br from-emerald-500/20 via-teal-600/10 to-black/40 px-3.5 py-2.5 shadow-[0_10px_40px_rgba(16,185,129,0.25)] backdrop-blur-md">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/25 border border-emerald-300/40 text-emerald-300">
             <ShieldCheck className="h-5 w-5" />
           </div>
           <div dir="rtl" className="text-right">
-            <div className="text-xs font-extrabold text-emerald-200">رادار الحماية AI</div>
-            <p className="text-[10px] text-emerald-100/70">كشف الاحتيال الفوري</p>
+            <div className="text-xs font-extrabold text-emerald-200">مراجعة الحالات المشكوك فيها</div>
+            <p className="text-[10px] text-emerald-100/70">بأسباب واضحة وقرار للمدير</p>
           </div>
         </div>
       </div>
@@ -563,10 +563,10 @@ export default function LoginPage() {
                         <MapPin className="h-3.5 w-3.5 text-orange-400" /> مطابقة التقييمات
                       </div>
                       <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/60">
-                        <Star className="h-3.5 w-3.5 text-amber-400" /> تقييمات موثوقة
+                        <Star className="h-3.5 w-3.5 text-amber-400" /> مطابقة بأسباب واضحة
                       </div>
                       <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/60">
-                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" /> حماية من الاحتيال
+                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" /> مراجعة الحالات المشكوك فيها
                       </div>
                     </div>
                   </div>

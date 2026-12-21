@@ -4,6 +4,8 @@ import { OverviewBento } from '@/components/super-admin/overview-bento';
 import { CompanyControlPanel } from '@/components/super-admin/company-control-panel';
 import type { Company } from '@/lib/types/database';
 import { getOwnerRoiPlatform } from './actions';
+import { loadGrowthPanel } from '@/lib/server/growth';
+import { GrowthPanel } from '@/components/super-admin/growth-panel';
 
 const PAGE_SIZE = 1000;
 
@@ -67,6 +69,10 @@ export default async function SuperAdminPage({
     if (!data || data.length < PAGE_SIZE) break;
   }
 
+  // Growth funnel + demo requests; null before the growth migration lands,
+  // so this page never breaks on a missing table.
+  const growth = await loadGrowthPanel(adminClient);
+
   return (
     <div className="w-full min-h-screen flex flex-col">
       <div className="flex-1 w-full max-w-7xl mx-auto space-y-8 px-4 py-8 sm:px-6 lg:px-8">
@@ -91,6 +97,17 @@ export default async function SuperAdminPage({
             platform={platformResult.platform ?? null}
           />
         </div>
+
+        {/* قمع النمو وطلبات العرض */}
+        {growth ? (
+          <div className="w-full">
+            <GrowthPanel
+              funnel={growth.funnel}
+              requests={growth.requests}
+              companies={companies.map((c) => ({ id: c.id, name: c.name }))}
+            />
+          </div>
+        ) : null}
 
         {/* لوحة التحكم بالشركات */}
         <div className="w-full">

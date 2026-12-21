@@ -2,6 +2,13 @@
 import type { Metadata, Viewport } from 'next';
 import { Cairo, Inter } from 'next/font/google';
 import { Providers } from './providers';
+import {
+  SITE_DESCRIPTION,
+  SITE_IMAGE,
+  SITE_NAME,
+  SITE_TITLE,
+  appUrl,
+} from '@/lib/growth/site';
 import './globals.css';
 
 const cairo = Cairo({
@@ -17,8 +24,26 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: 'ReviewFox | AI-Powered Review Management',
-  description: 'منصة إدارة ومطابقة التقييمات الذكية',
+  metadataBase: new URL(appUrl()),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  alternates: { canonical: '/' },
+  openGraph: {
+    type: 'website',
+    locale: 'ar_EG',
+    siteName: SITE_NAME,
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    url: '/',
+    images: [{ url: SITE_IMAGE, alt: SITE_NAME }],
+  },
+  twitter: {
+    card: 'summary',
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: [SITE_IMAGE],
+  },
   manifest: '/manifest.json',
   icons: {
     icon: '/logo.png',

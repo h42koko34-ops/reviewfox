@@ -24,10 +24,10 @@ import {
 import type { ActualReview, ClaimStatus, Company, PreClaim, Profile } from '@/lib/types/database';
 import type {
   ClaimWithEmployee,
+  OwnerRoiDashboard,
   ManagerQueueCounts,
   ManagerQueueItem,
   ManagerQueueMetrics,
-  PayrollRow,
 } from '@/lib/types/dashboard';
 import {
   priorityReason,
@@ -37,9 +37,9 @@ import {
   validateDecision,
   type ManagerDecision,
 } from '@/lib/manager/review-queue';
+import { isCurrencyCode, resolveRoiPeriod, stripFinancials, type RoiPreset } from '@/lib/owner/roi';
 
 const PAGE_SIZE = 1000;
-const MAX_PAYROLL_CLAIMS = 200_000;
 
 function clampPage(limit: unknown, offset: unknown, defaultLimit: number, maxLimit: number) {
   const safeLimit =
@@ -49,47 +49,6 @@ function clampPage(limit: unknown, offset: unknown, defaultLimit: number, maxLim
   const safeOffset =
     typeof offset === 'number' && Number.isInteger(offset) && offset >= 0 ? offset : 0;
   return { limit: safeLimit, offset: safeOffset };
-}
-
-/** Offset of `timeZone` from UTC (ms) at the given instant. */
-function timeZoneOffsetMs(date: Date, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(date);
-  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
-  const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
-  return asUtc - Math.floor(date.getTime() / 1000) * 1000;
-}
-
-/** UTC instant of local midnight on (year, monthIndex, 1) in `timeZone`. */
-function zonedMonthStartUtc(year: number, monthIndex: number, timeZone: string): Date {
-  const guess = Date.UTC(year, monthIndex, 1);
-  let start = guess - timeZoneOffsetMs(new Date(guess), timeZone);
-  // Re-check once so DST transitions near midnight settle on the right offset.
-  start = guess - timeZoneOffsetMs(new Date(start), timeZone);
-  return new Date(start);
-}
-
-function currentMonthBounds(timeZone: string): { start: Date; end: Date; label: string } {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-  }).formatToParts(new Date());
-  const year = Number(parts.find((p) => p.type === 'year')?.value);
-  const month = Number(parts.find((p) => p.type === 'month')?.value); // 1-12
-  return {
-    start: zonedMonthStartUtc(year, month - 1, timeZone),
-    end: zonedMonthStartUtc(year, month, timeZone),
-    label: `${year}-${String(month).padStart(2, '0')}`,
-  };
 }
 
 export async function getDashboardBundle(opts?: { claimsLimit?: number; claimsOffset?: number }): Promise<{
@@ -157,9 +116,15 @@ export async function getDashboardBundle(opts?: { claimsLimit?: number; claimsOf
       (c) => ({ ...c, employee_full_name: employeeMap.get(c.employee_id) ?? null })
     );
 
+    const safeCompany = company as Company;
+    safeCompany.admin_permissions = permissionsOf(safeCompany);
+    if (!safeCompany.admin_permissions.can_view_financials) {
+      // Money never reaches a manager without the financial permission.
+      safeCompany.reward_per_review = 0;
+    }
     return {
       success: true,
-      company: company as Company,
+      company: safeCompany,
       employees,
       claims: enrichedClaims,
       claimsTotal: claimsResult.count ?? enrichedClaims.length,
@@ -318,6 +283,7 @@ export async function addEmployeeAsCompanyAdmin(input: {
   fullName: string;
   email: string;
   password: string;
+  locationId?: string | null;
 }): Promise<{ success: boolean; employee?: Profile; error?: string }> {
   try {
     const { adminClient, profile, company } = await requireProfile(['company_admin']);
@@ -334,6 +300,14 @@ export async function addEmployeeAsCompanyAdmin(input: {
     }
     if (!permissionsOf(company).can_add_employees) {
       return { success: false, error: 'LOCKED_FEATURE' };
+    }
+    const locationId = input.locationId && isUuid(input.locationId) ? input.locationId : null;
+    if (input.locationId && !locationId) return { success: false, error: 'Invalid branch.' };
+    if (locationId) {
+      const { data: location } = await adminClient
+        .from('company_locations').select('id')
+        .eq('id', locationId).eq('company_id', companyId).maybeSingle();
+      if (!location) return { success: false, error: 'Branch not found.' };
     }
 
     // Quota is checked against the actual employee count, not the cached
@@ -376,6 +350,7 @@ export async function addEmployeeAsCompanyAdmin(input: {
         full_name: fullName,
         email,
         preferred_lang: company.default_lang,
+        location_id: locationId,
       })
       .select(PROFILE_COLUMNS)
       .single();
@@ -543,7 +518,7 @@ export async function updateRewardAmount(
     if (value === null) {
       return { success: false, error: 'Reward amount must be between 0 and 100,000.' };
     }
-    if (!permissionsOf(company).can_edit_reward_amount) {
+    if (!permissionsOf(company).can_view_financials || !permissionsOf(company).can_edit_reward_amount) {
       return { success: false, error: 'LOCKED_FEATURE' };
     }
 
@@ -565,162 +540,247 @@ export async function updateRewardAmount(
   }
 }
 
-export async function generatePayrollReport(): Promise<{
+export interface RoiPeriodInput {
+  preset?: RoiPreset | string;
+  from?: string | null;
+  to?: string | null;
+}
+
+async function fetchOwnerRoi(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  adminClient: any,
+  company: { id: string; timezone?: string | null; admin_permissions?: unknown },
+  input: RoiPeriodInput,
+): Promise<{ dashboard: OwnerRoiDashboard; label: string; preset: RoiPreset }> {
+  const timeZone = isValidTimezone(company.timezone) ? company.timezone : 'Africa/Cairo';
+  const period = resolveRoiPeriod({
+    preset: input?.preset, from: input?.from, to: input?.to, timeZone,
+  });
+  const includeFinancials = permissionsOf(company).can_view_financials;
+  const { data, error } = await adminClient.rpc('owner_roi_dashboard', {
+    p_company_id: company.id,
+    p_from: period.from.toISOString(),
+    p_to: period.to.toISOString(),
+    p_prev_from: period.previousFrom.toISOString(),
+    p_prev_to: period.previousTo.toISOString(),
+    p_include_financials: includeFinancials,
+  });
+  if (error || !data || typeof data !== 'object') {
+    throw error ?? new Error('ROI aggregation failed.');
+  }
+  const dashboard = (includeFinancials ? data : stripFinancials(data)) as OwnerRoiDashboard;
+  return { dashboard, label: period.label, preset: period.preset };
+}
+
+export async function getOwnerRoiDashboard(input: RoiPeriodInput = {}): Promise<{
+  success: boolean;
+  dashboard?: OwnerRoiDashboard;
+  preset?: RoiPreset;
+  error?: string;
+}> {
+  try {
+    const { adminClient, company } = await requireProfile(['company_admin']);
+    if (!company) return { success: false, error: 'Company not found.' };
+    const { dashboard, preset } = await fetchOwnerRoi(adminClient, company, input ?? {});
+    return { success: true, dashboard, preset };
+  } catch (err) {
+    return { success: false, error: safeError(err, 'Failed to load ROI dashboard.') };
+  }
+}
+
+async function auditDashboard(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  adminClient: any, companyId: string, actorId: string,
+  action: string, entityType: string, entityId: string | null,
+  details: Record<string, unknown> = {},
+) {
+  try {
+    await adminClient.from('audit_logs').insert({
+      company_id: companyId, actor_id: actorId, action,
+      entity_type: entityType, entity_id: entityId, details,
+    });
+  } catch { /* audit is best-effort; never block the operation */ }
+}
+
+export async function upsertCompanyLocation(input: {
+  id?: string | null;
+  name: string;
+  googleLocationName?: string | null;
+  googleReviewUrl?: string | null;
+  googlePlaceId?: string | null;
+  isActive?: boolean;
+}): Promise<{ success: boolean; locationId?: string; error?: string }> {
+  try {
+    const { adminClient, profile, company } = await requireProfile(['company_admin']);
+    const companyId = profile.company_id as string;
+    if (!company) return { success: false, error: 'Company not found.' };
+    const name = cleanStr(input?.name, 160);
+    if (!name) return { success: false, error: 'Branch name is required.' };
+    const googleLocationName = cleanStr(input.googleLocationName, 255);
+    if (input.googleLocationName && (!googleLocationName || /\s/.test(googleLocationName))) {
+      return { success: false, error: 'Invalid Google location name.' };
+    }
+    const row = {
+      company_id: companyId,
+      name,
+      google_location_name: googleLocationName,
+      google_review_url: cleanStr(input.googleReviewUrl, 500),
+      google_place_id: cleanStr(input.googlePlaceId, 255),
+      is_active: input.isActive !== false,
+    };
+    let locationId: string;
+    if (input.id) {
+      if (!isUuid(input.id)) return { success: false, error: 'Invalid branch.' };
+      const { data, error } = await adminClient
+        .from('company_locations').update(row)
+        .eq('id', input.id).eq('company_id', companyId)
+        .select('id').maybeSingle();
+      if (error || !data) return { success: false, error: safeError(error, 'Branch not found.') };
+      locationId = data.id;
+    } else {
+      const { data, error } = await adminClient
+        .from('company_locations').insert(row).select('id').single();
+      if (error || !data) {
+        return {
+          success: false,
+          error: error?.code === '23505'
+            ? 'This Google location is already linked to a branch.'
+            : safeError(error, 'Failed to save branch.'),
+        };
+      }
+      locationId = data.id;
+    }
+    await auditDashboard(adminClient, companyId, profile.id,
+      input.id ? 'location.update' : 'location.create', 'company_location', locationId, { name });
+    revalidatePath('/dashboard');
+    return { success: true, locationId };
+  } catch (err) {
+    return { success: false, error: safeError(err, 'Failed to save branch.') };
+  }
+}
+
+export async function assignEmployeeLocation(input: {
+  employeeId: string;
+  locationId: string | null;
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { adminClient, profile, company } = await requireProfile(['company_admin']);
+    const companyId = profile.company_id as string;
+    if (!company) return { success: false, error: 'Company not found.' };
+    if (!isUuid(input?.employeeId)) return { success: false, error: 'Invalid employee.' };
+    const locationId = input.locationId && isUuid(input.locationId) ? input.locationId : null;
+    if (input.locationId && !locationId) return { success: false, error: 'Invalid branch.' };
+    if (locationId) {
+      const { data: location } = await adminClient
+        .from('company_locations').select('id')
+        .eq('id', locationId).eq('company_id', companyId).maybeSingle();
+      if (!location) return { success: false, error: 'Branch not found.' };
+    }
+    const { data, error } = await adminClient
+      .from('profiles').update({ location_id: locationId })
+      .eq('id', input.employeeId).eq('company_id', companyId).eq('role', 'employee')
+      .select('id').maybeSingle();
+    if (error || !data) return { success: false, error: safeError(error, 'Employee not found.') };
+    await auditDashboard(adminClient, companyId, profile.id,
+      'employee.location.assign', 'profile', input.employeeId, { locationId });
+    revalidatePath('/dashboard');
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: safeError(err, 'Failed to assign branch.') };
+  }
+}
+
+export async function updateCurrencyCode(
+  currencyCode: string,
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { adminClient, profile, company } = await requireProfile(['company_admin']);
+    const companyId = profile.company_id as string;
+    if (!company) return { success: false, error: 'Company not found.' };
+    if (!permissionsOf(company).can_view_financials) {
+      return { success: false, error: 'LOCKED_FEATURE' };
+    }
+    const code = typeof currencyCode === 'string' ? currencyCode.trim().toUpperCase() : '';
+    if (!isCurrencyCode(code)) return { success: false, error: 'Invalid currency code.' };
+    const { data, error } = await adminClient
+      .from('companies').update({ currency_code: code })
+      .eq('id', companyId).select('id');
+    if (error || !data?.length) {
+      return { success: false, error: safeError(error, 'Failed to update currency.') };
+    }
+    await auditDashboard(adminClient, companyId, profile.id,
+      'company.currency.update', 'company', companyId, { currencyCode: code });
+    revalidatePath('/dashboard');
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: safeError(err, 'Failed to update currency.') };
+  }
+}
+
+/**
+ * Payroll Excel for the exact ROI period, from the same RPC rows the
+ * dashboard shows — one source of truth, snapshot rewards, former
+ * employees included. Requires both export and financial permission.
+ */
+export async function generatePayrollReport(input: RoiPeriodInput = {}): Promise<{
   success: boolean;
   base64?: string;
   filename?: string;
   error?: string;
 }> {
   try {
-    const { adminClient, profile, company } = await requireProfile(['company_admin']);
-    const companyId = profile.company_id as string;
+    const { adminClient, company } = await requireProfile(['company_admin']);
     if (!company) return { success: false, error: 'Company not found.' };
-    if (!permissionsOf(company).can_export_excel) {
+    const permissions = permissionsOf(company);
+    if (!permissions.can_export_excel || !permissions.can_view_financials) {
       return { success: false, error: 'LOCKED_FEATURE' };
     }
-
-    const timeZone = isValidTimezone(company.timezone) ? company.timezone : 'Africa/Cairo';
-    const { start, end, label } = currentMonthBounds(timeZone);
-    const currentReward = Number(company.reward_per_review) || 0;
-
-    // All employees, fully paginated.
-    const employees: { id: string; full_name: string | null }[] = [];
-    for (let from = 0; ; from += PAGE_SIZE) {
-      const { data, error } = await adminClient
-        .from('profiles')
-        .select('id, full_name')
-        .eq('company_id', companyId)
-        .eq('role', 'employee')
-        .order('full_name', { ascending: true })
-        .range(from, from + PAGE_SIZE - 1);
-      if (error) return { success: false, error: safeError(error, 'Failed to export payroll.') };
-      employees.push(...(data ?? []));
-      if (!data || data.length < PAGE_SIZE) break;
-    }
-
-    // Matched claims for the company-local month, keyed on when the reward
-    // was granted (matched_at), falling back to created_at for legacy rows
-    // matched before matched_at existed. Fully paginated; exceeding the cap
-    // is an explicit error, never a silent truncation.
-    type PayrollClaim = {
-      employee_id: string;
-      reward_amount_snapshot: number | null;
-    };
-    const claims: PayrollClaim[] = [];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const fetchClaimPages = async (applyDateFilter: (q: any) => any) => {
-      for (let from = 0; ; from += PAGE_SIZE) {
-        const query = applyDateFilter(
-          adminClient
-            .from('pre_claims')
-            .select('employee_id, reward_amount_snapshot')
-            .eq('company_id', companyId)
-            .eq('status', 'matched')
-        );
-        const { data, error } = await query
-          .order('created_at', { ascending: true })
-          .range(from, from + PAGE_SIZE - 1);
-        if (error) throw error;
-        claims.push(...(data ?? []));
-        if (claims.length > MAX_PAYROLL_CLAIMS) {
-          throw new Error('PAYROLL_TOO_LARGE');
-        }
-        if (!data || data.length < PAGE_SIZE) break;
-      }
-    };
-    await fetchClaimPages((q) =>
-      q.gte('matched_at', start.toISOString()).lt('matched_at', end.toISOString())
-    );
-    await fetchClaimPages((q) =>
-      q
-        .is('matched_at', null)
-        .gte('created_at', start.toISOString())
-        .lt('created_at', end.toISOString())
-    );
-
-    const totals = new Map<string, { count: number; total: number }>();
-    for (const claim of claims) {
-      const entry = totals.get(claim.employee_id) ?? { count: 0, total: 0 };
-      entry.count += 1;
-      // Snapshot taken when the reward was granted; current rate only as a
-      // fallback for legacy rows without a snapshot.
-      entry.total +=
-        typeof claim.reward_amount_snapshot === 'number'
-          ? claim.reward_amount_snapshot
-          : currentReward;
-      totals.set(claim.employee_id, entry);
-    }
-
-    const rows: PayrollRow[] = employees.map((e) => {
-      const entry = totals.get(e.id) ?? { count: 0, total: 0 };
-      return {
-        employeeId: e.id,
-        fullName: excelSafe(e.full_name ?? '—'),
-        matchedCount: entry.count,
-        totalReward: Math.round(entry.total * 100) / 100,
-      };
-    });
-    // Claims belonging to employees whose profile no longer exists still
-    // count toward what the company owes; surface them instead of dropping.
-    const knownIds = new Set(employees.map((e) => e.id));
-    for (const [employeeId, entry] of totals) {
-      if (!knownIds.has(employeeId)) {
-        rows.push({
-          employeeId,
-          fullName: 'Former employee',
-          matchedCount: entry.count,
-          totalReward: Math.round(entry.total * 100) / 100,
-        });
-      }
-    }
+    const { dashboard, label } = await fetchOwnerRoi(adminClient, company, input ?? {});
+    const rows = dashboard.payroll;
+    const currency = dashboard.currencyCode ?? 'UNSET';
 
     const ExcelJS = (await import('exceljs')).default;
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('Payroll');
-
     sheet.columns = [
       { header: 'Employee', key: 'fullName', width: 28 },
       { header: 'Matched Reviews', key: 'matchedCount', width: 18 },
       { header: 'Reward Per Review', key: 'rewardPerReview', width: 20 },
       { header: 'Total Reward', key: 'totalReward', width: 18 },
+      { header: 'Currency', key: 'currency', width: 12 },
     ];
     sheet.getRow(1).font = { bold: true };
-
     rows.forEach((row) => {
+      const total = Number(row.totalReward ?? 0);
       sheet.addRow({
-        fullName: row.fullName,
+        fullName: excelSafe(row.fullName),
         matchedCount: row.matchedCount,
-        // Effective per-review rate actually paid this month (snapshots may
-        // differ if the rate changed mid-month).
-        rewardPerReview:
-          row.matchedCount > 0
-            ? Math.round((row.totalReward / row.matchedCount) * 100) / 100
-            : currentReward,
-        totalReward: row.totalReward,
+        rewardPerReview: row.matchedCount > 0
+          ? Math.round((total / row.matchedCount) * 100) / 100 : 0,
+        totalReward: Math.round(total * 100) / 100,
+        currency,
       });
     });
-
-    const grandTotal = Math.round(rows.reduce((sum, r) => sum + r.totalReward, 0) * 100) / 100;
+    const grandTotal = Math.round(
+      rows.reduce((sum, r) => sum + Number(r.totalReward ?? 0), 0) * 100) / 100;
     sheet.addRow({});
-    const totalRow = sheet.addRow({ fullName: 'Grand Total', totalReward: grandTotal });
+    const totalRow = sheet.addRow({
+      fullName: 'Grand Total',
+      matchedCount: rows.reduce((sum, r) => sum + r.matchedCount, 0),
+      totalReward: grandTotal,
+      currency,
+    });
     totalRow.font = { bold: true };
 
     const buffer = await workbook.xlsx.writeBuffer();
     const base64 = Buffer.from(buffer).toString('base64');
     const safeCompanyName = company.name.replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '');
-
     return {
       success: true,
       base64,
       filename: `ReviewFox_Payroll_${safeCompanyName || 'Company'}_${label}.xlsx`,
     };
   } catch (err) {
-    if (err instanceof Error && err.message === 'PAYROLL_TOO_LARGE') {
-      return {
-        success: false,
-        error: 'Payroll for this month is too large to export at once. Contact ReviewFox support.',
-      };
-    }
     return { success: false, error: safeError(err, 'Failed to export payroll.') };
   }
 }

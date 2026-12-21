@@ -21,6 +21,8 @@ import {
   parseFeatures,
   parsePermissions,
 } from '@/lib/security/validation';
+import { isCurrencyCode, resolveRoiPeriod } from '@/lib/owner/roi';
+import type { OwnerRoiPlatform } from '@/lib/types/dashboard';
 import type {
   AdminPermissions,
   Company,
@@ -97,6 +99,7 @@ export async function createCompanyWithAdmin(input: {
   adminFullName: string;
   adminEmail: string;
   adminPassword: string;
+  currencyCode?: string | null;
 }): Promise<{ success: boolean; company?: Company; webhookSecretOnce?: string; error?: string }> {
   try {
     const { adminClient, profile } = await assertSuperAdmin();
@@ -116,6 +119,10 @@ export async function createCompanyWithAdmin(input: {
     if (!companyName) return { success: false, error: 'Company name is required.' };
     if (googleReviewUrl === undefined) return { success: false, error: 'Invalid Google review URL.' };
     if (googlePlaceId === undefined) return { success: false, error: 'Invalid Google place ID.' };
+    const currencyCode = input.currencyCode ? String(input.currencyCode).trim().toUpperCase() : null;
+    if (currencyCode !== null && !isCurrencyCode(currencyCode)) {
+      return { success: false, error: 'Invalid currency code.' };
+    }
     if (input.defaultLang !== 'ar' && input.defaultLang !== 'en') {
       return { success: false, error: 'Invalid default language.' };
     }
@@ -138,6 +145,7 @@ export async function createCompanyWithAdmin(input: {
       default_lang: input.defaultLang,
       max_employees: maxEmployees,
       max_daily_claims_per_employee: maxDailyClaims,
+      currency_code: currencyCode,
     };
 
     let insertResult = await adminClient
@@ -557,6 +565,7 @@ export async function updateCompanyDetails(
     maxDailyClaims: number;
     googleReviewUrl?: string | null;
     googlePlaceId?: string | null;
+    currencyCode?: string | null;
   }
 ): Promise<{ success: boolean; company?: Company; error?: string }> {
   try {
@@ -586,6 +595,10 @@ export async function updateCompanyDetails(
     }
     if (googleReviewUrl === undefined) return { success: false, error: 'Invalid Google review URL.' };
     if (googlePlaceId === undefined) return { success: false, error: 'Invalid Google place ID.' };
+    const currencyCode = input.currencyCode ? String(input.currencyCode).trim().toUpperCase() : null;
+    if (currencyCode !== null && !isCurrencyCode(currencyCode)) {
+      return { success: false, error: 'Invalid currency code.' };
+    }
     if ((await countEmployees(adminClient, companyId)) > maxEmployees) {
       return {
         success: false,
@@ -603,6 +616,7 @@ export async function updateCompanyDetails(
         max_daily_claims_per_employee: maxDailyClaims,
         google_review_url: googleReviewUrl,
         google_place_id: googlePlaceId,
+        currency_code: currencyCode,
       })
       .eq('id', companyId)
       .select(SAFE_COMPANY_COLUMNS)
@@ -615,5 +629,29 @@ export async function updateCompanyDetails(
     return { success: true, company: data as Company };
   } catch (err) {
     return { success: false, error: safeError(err, 'Failed to update company details.') };
+  }
+}
+
+
+/** Platform totals for a period; rewards stay grouped by currency. */
+export async function getOwnerRoiPlatform(input: {
+  preset?: string; from?: string | null; to?: string | null;
+} = {}): Promise<{ success: boolean; platform?: OwnerRoiPlatform; error?: string }> {
+  try {
+    const { adminClient } = await assertSuperAdmin();
+    const period = resolveRoiPeriod({
+      preset: input?.preset ?? '30d', from: input?.from, to: input?.to,
+      timeZone: 'Africa/Cairo',
+    });
+    const { data, error } = await adminClient.rpc('owner_roi_platform', {
+      p_from: period.from.toISOString(),
+      p_to: period.to.toISOString(),
+    });
+    if (error || !data) {
+      return { success: false, error: safeError(error, 'Failed to load platform totals.') };
+    }
+    return { success: true, platform: data as OwnerRoiPlatform };
+  } catch (err) {
+    return { success: false, error: safeError(err, 'Failed to load platform totals.') };
   }
 }

@@ -39,6 +39,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import type { AdminPermissions, Company, EnabledFeatures, LangCode } from '@/lib/types/database';
+import { CURRENCY_CODES } from '@/lib/owner/roi';
 import {
   setCompanyStatus,
   updateAdminPermissions,
@@ -142,6 +143,7 @@ const PERMISSION_KEYS: (keyof AdminPermissions)[] = [
   'can_approve_needs_review',
   'can_edit_reward_amount',
   'can_view_ai_reasoning',
+  'can_view_financials',
 ];
 
 export function GodModeDrawer({
@@ -162,6 +164,7 @@ export function GodModeDrawer({
   const [companyName, setCompanyName] = useState(company.name);
   const [defaultLang, setDefaultLang] = useState<LangCode>(company.default_lang);
   const [rewardPerReview, setRewardPerReview] = useState(company.reward_per_review ?? 10);
+  const [currencyCode, setCurrencyCode] = useState(company.currency_code ?? '');
   const [quotas, setQuotas] = useState({
     maxEmployees: company.max_employees,
     maxDailyClaims: company.max_daily_claims_per_employee,
@@ -232,6 +235,7 @@ export function GodModeDrawer({
         maxDailyClaims: Number(quotas.maxDailyClaims),
         googleReviewUrl,
         googlePlaceId,
+        currencyCode: currencyCode || null,
       });
 
       if (result.success && result.company) {
@@ -571,6 +575,19 @@ export function GodModeDrawer({
                     onChange={(e) => setQuotas((q) => ({ ...q, maxDailyClaims: Number(e.target.value) }))}
                     className="bg-zinc-950 border-white/15 text-white"
                   />
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="font-semibold text-zinc-200">{isAr ? 'عملة الشركة' : 'Company Currency'}</Label>
+                  <select
+                    value={currencyCode}
+                    onChange={(e) => setCurrencyCode(e.target.value)}
+                    className="h-10 w-full rounded-md border border-white/15 bg-zinc-950 px-2 text-sm text-white"
+                    aria-label={isAr ? 'عملة الشركة' : 'Company Currency'}
+                  >
+                    <option value="">{isAr ? 'غير مضبوطة' : 'Not set'}</option>
+                    {CURRENCY_CODES.map((code) => <option key={code} value={code}>{code}</option>)}
+                  </select>
                 </div>
 
                 <div className="space-y-2">

@@ -19,27 +19,30 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { Profile } from '@/lib/types/database';
+import type { OwnerRoiLocation } from '@/lib/types/dashboard';
 import { addEmployeeAsCompanyAdmin } from '@/app/dashboard/actions';
 
 interface Props {
   isLocked: boolean;
   lockReason: 'feature' | 'quota' | null;
   onCreated: (employee: Profile) => void;
+  locations?: OwnerRoiLocation[];
 }
 
-export function AddEmployeeModal({ isLocked, lockReason, onCreated }: Props) {
-  const { t } = useLanguage();
+export function AddEmployeeModal({ isLocked, lockReason, onCreated, locations = [] }: Props) {
+  const { t, dir } = useLanguage();
+  const isAr = dir === 'rtl';
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ fullName: '', email: '', password: '' });
+  const [form, setForm] = useState({ fullName: '', email: '', password: '', locationId: '' });
   const [isPending, startTransition] = useTransition();
 
   function handleSubmit() {
     startTransition(async () => {
-      const result = await addEmployeeAsCompanyAdmin(form);
+      const result = await addEmployeeAsCompanyAdmin({ ...form, locationId: form.locationId || null });
       if (result.success && result.employee) {
         toast.success(t.dashboard.employees.addModal.toastSuccess);
         onCreated(result.employee);
-        setForm({ fullName: '', email: '', password: '' });
+        setForm({ fullName: '', email: '', password: '', locationId: '' });
         setOpen(false);
       } else if (result.error === 'LOCKED_FEATURE' || result.error === 'QUOTA_REACHED') {
         toast.error(t.dashboard.employees.lockedTooltip);
@@ -91,6 +94,20 @@ export function AddEmployeeModal({ isLocked, lockReason, onCreated }: Props) {
           <div className="space-y-2">
             <Label>{t.dashboard.employees.addModal.email}</Label>
             <Input type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} />
+          </div>
+          <div className="space-y-2">
+            <Label>{isAr ? 'الفرع' : 'Branch'}</Label>
+            <select
+              value={form.locationId}
+              onChange={(e) => setForm((f) => ({ ...f, locationId: e.target.value }))}
+              className="h-10 w-full rounded-md border border-zinc-300 bg-white px-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+              aria-label={isAr ? 'الفرع' : 'Branch'}
+            >
+              <option value="">{isAr ? 'غير منسوب' : 'Unassigned'}</option>
+              {locations.filter((l) => !l.isUnassigned && l.locationId).map((location) => (
+                <option key={location.locationId} value={location.locationId ?? ''}>{location.name}</option>
+              ))}
+            </select>
           </div>
           <div className="space-y-2">
             <Label>{t.dashboard.employees.addModal.password}</Label>

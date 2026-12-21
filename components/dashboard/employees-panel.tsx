@@ -7,8 +7,9 @@ import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import type { AdminPermissions, Company, Profile } from '@/lib/types/database';
 import { AddEmployeeModal } from './add-employee-modal';
+import type { OwnerRoiLocation } from '@/lib/types/dashboard';
 
-export function EmployeesPanel({ company, initialEmployees }: { company: Company; initialEmployees: Profile[] }) {
+export function EmployeesPanel({ company, initialEmployees, locations = [] }: { company: Company; initialEmployees: Profile[]; locations?: OwnerRoiLocation[] }) {
   const { t } = useLanguage();
   const [employees, setEmployees] = useState(initialEmployees);
   const permissions = company.admin_permissions as AdminPermissions;
@@ -33,6 +34,7 @@ export function EmployeesPanel({ company, initialEmployees }: { company: Company
         <AddEmployeeModal
           isLocked={isLocked}
           lockReason={lockReason}
+          locations={locations}
           onCreated={(employee) => setEmployees((prev) => [employee, ...prev])}
         />
       </div>

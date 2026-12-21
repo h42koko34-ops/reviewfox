@@ -30,7 +30,7 @@ interface LeaderboardEntry {
  * phone, no precise GPS, no device hash, no voice transcript echo.
  */
 const EMPLOYEE_CLAIM_COLUMNS =
-  'id, company_id, employee_id, expected_client_name, invoice_number, invoice_timestamp, verification_code, service_notes, quick_tags, ocr_captured_name, qr_scanned_at, location_zone, status, matched_at, client_submission_id, created_at';
+  'id, company_id, employee_id, expected_client_name, invoice_number, invoice_timestamp, verification_code, service_notes, quick_tags, ocr_captured_name, qr_scanned_at, location_zone, location_id, status, matched_at, client_submission_id, created_at';
 
 const PLACE_ID_PATTERN = /^[A-Za-z0-9_-]{10,255}$/;
 const COORDINATE_LIKE = /^-?\d{1,3}\.\d{3,}\s*,\s*-?\d{1,3}\.\d{3,}$/;
@@ -317,6 +317,9 @@ export async function submitPreClaim(input: {
         latitude,
         longitude,
         location_zone: locationZone,
+        // Branch snapshot at claim creation; later reassignment never
+        // rewrites historical attribution.
+        location_id: profile.location_id ?? null,
         client_submission_id: clientSubmissionId,
         status: 'pending',
       })

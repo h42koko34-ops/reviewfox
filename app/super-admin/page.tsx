@@ -3,16 +3,27 @@ import { SAFE_COMPANY_COLUMNS, requireProfile } from '@/lib/server/auth';
 import { OverviewBento } from '@/components/super-admin/overview-bento';
 import { CompanyControlPanel } from '@/components/super-admin/company-control-panel';
 import type { Company } from '@/lib/types/database';
+import { getOwnerRoiPlatform } from './actions';
 
 const PAGE_SIZE = 1000;
 
-export default async function SuperAdminPage() {
+export default async function SuperAdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}) {
+  const params = await searchParams;
   // Verified super_admin (the layout also enforces this; the page never
   // trusts RLS alone for the admin client below).
   const { adminClient } = await requireProfile(['super_admin'], {
     requireActiveCompany: false,
   });
 
+  const platformResult = await getOwnerRoiPlatform({
+    preset: typeof params.roi === 'string' ? params.roi : '30d',
+    from: typeof params.from === 'string' ? params.from : null,
+    to: typeof params.to === 'string' ? params.to : null,
+  });
   const [
     { count: activeCompanies },
     { count: reviewsMatched },
@@ -70,6 +81,7 @@ export default async function SuperAdminPage() {
               reviewsMatched: reviewsMatched ?? 0,
               fraudBlocked: fraudBlocked ?? 0,
             }}
+            platform={platformResult.platform ?? null}
           />
         </div>
 

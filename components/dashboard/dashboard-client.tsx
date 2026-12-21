@@ -17,6 +17,10 @@ import { OwnerRoiPanel } from '@/components/dashboard/owner-roi-panel';
 import { ProfileSettingsModal } from '@/components/account/profile-settings-modal';
 import { OnboardingPanel } from '@/components/dashboard/onboarding-panel';
 import { ReviewRepliesPanel } from '@/components/dashboard/review-replies-panel';
+import { ExpansionsPanel } from '@/components/dashboard/expansions-panel';
+import { HelpSupportPanel } from '@/components/dashboard/help-support-panel';
+import { getExpansionsData, confirmInvoiceImport, submitSupportRequest, requestCompanyExport, requestCompanyDeletion } from '@/app/dashboard/expansions-actions';
+import type { ReviewTopicInput } from '@/lib/expansions/review-topics';
 import { googleErrorMessage, type OnboardingState } from '@/lib/onboarding/types';
 
 // Safe company shape only: secret/token columns never reach the client.
@@ -39,7 +43,7 @@ interface DashboardClientProps {
 export function DashboardClient({ company, employees, claims, claimCounts, queueItems, queueTotal, queueCounts, queueMetrics, roiDashboard, roiPreset, onboardingState }: DashboardClientProps) {
   const { t, dir } = useLanguage();
   const isAr = dir === 'rtl';
-  const [activeTab, setActiveTab] = useState<'queue' | 'replies' | 'employees' | 'claims'>((queueCounts?.actionable ?? queueTotal) > 0 ? 'queue' : 'employees');
+  const [activeTab, setActiveTab] = useState<'queue' | 'replies' | 'employees' | 'claims' | 'expansions' | 'help'>((queueCounts?.actionable ?? queueTotal) > 0 ? 'queue' : 'employees');
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -109,7 +113,7 @@ export function DashboardClient({ company, employees, claims, claimCounts, queue
 
       {/* شريط التبويبات الأفقي النظيف */}
       <div className="space-y-5">
-        <div className="inline-grid w-full sm:w-auto grid-cols-4 gap-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 p-1.5 border border-zinc-200/70 dark:border-zinc-800">
+        <div className="inline-grid w-full sm:w-auto grid-cols-3 sm:grid-cols-6 gap-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 p-1.5 border border-zinc-200/70 dark:border-zinc-800">
           <button
             type="button"
             onClick={() => setActiveTab('queue')}
@@ -154,6 +158,12 @@ export function DashboardClient({ company, employees, claims, claimCounts, queue
           >
             {t.dashboard.tabs.claims}
           </button>
+          <button type="button" onClick={() => setActiveTab('expansions')} className={`rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition ${activeTab === 'expansions' ? 'bg-orange-500 text-white shadow-sm' : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800'}`}>
+            {isAr ? 'التوسعات' : 'Expansions'}
+          </button>
+          <button type="button" onClick={() => setActiveTab('help')} className={`rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition ${activeTab === 'help' ? 'bg-orange-500 text-white shadow-sm' : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800'}`}>
+            {isAr ? 'المساعدة' : 'Help'}
+          </button>
         </div>
 
         <div>
@@ -174,7 +184,55 @@ export function DashboardClient({ company, employees, claims, claimCounts, queue
           {activeTab === 'claims' && (
             <ClaimsPanel company={company} initialClaims={claims} />
           )}
+          {activeTab === 'expansions' && <ExpansionsTab isAr={isAr} />}
+          {activeTab === 'help' && (
+            <HelpSupportPanel context="dashboard" onSubmitSupport={async (input) => {
+              const r = await submitSupportRequest({ category: input.category, context: input.context ?? 'dashboard', message: input.message });
+              if (!r.success) throw new Error(r.error ?? 'FAILED');
+              return { success: true };
+            }} />
+          )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+function ExpansionsTab({ isAr }: { isAr: boolean }) {
+  const [reviews, setReviews] = useState<ReviewTopicInput[]>([]);
+  const [keys, setKeys] = useState<string[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    getExpansionsData().then((r) => {
+      if (r.success) { setReviews(r.reviews ?? []); setKeys(r.existingIdempotencyKeys ?? []); }
+      setLoaded(true);
+    }).catch(() => setLoaded(true));
+  }, []);
+  if (!loaded) return <p className="text-sm text-zinc-500">{isAr ? 'جاري التحميل…' : 'Loading…'}</p>;
+  return (
+    <div className="space-y-6">
+      <ExpansionsPanel reviews={reviews} existingIdempotencyKeys={keys} onConfirm={async (payload) => {
+        const r = await confirmInvoiceImport(payload);
+        if (!r.success) throw new Error(r.error ?? 'FAILED');
+        toast.success(isAr ? `تم استيراد ${r.inserted ?? 0} فاتورة` : `Imported ${r.inserted ?? 0} invoices`);
+        const fresh = await getExpansionsData();
+        if (fresh.success) setKeys(fresh.existingIdempotencyKeys ?? []);
+      }} />
+      <div className="flex flex-wrap gap-3">
+        <button type="button" className="min-h-11 rounded-lg border px-4 text-sm font-bold" onClick={async () => {
+          const r = await requestCompanyExport();
+          if (r.success && r.json) {
+            const url = URL.createObjectURL(new Blob([r.json], { type: 'application/json' }));
+            const a = document.createElement('a'); a.href = url; a.download = 'reviewfox-company-export.json'; a.click();
+            URL.revokeObjectURL(url);
+          } else toast.error(r.error ?? 'FAILED');
+        }}>{isAr ? 'تصدير بيانات الشركة' : 'Export company data'}</button>
+        <button type="button" className="min-h-11 rounded-lg border border-red-300 px-4 text-sm font-bold text-red-600" onClick={async () => {
+          if (!window.confirm(isAr ? 'طلب إغلاق/حذف يحتاج اعتمادًا يدويًا وفترة تراجع. متابعة؟' : 'Deletion requires manual approval and cooling-off. Continue?')) return;
+          const r = await requestCompanyDeletion('owner request from dashboard');
+          if (r.success) toast.success(isAr ? 'تم تسجيل الطلب للاعتماد اليدوي' : 'Request recorded for manual approval');
+          else toast.error(r.error ?? 'FAILED');
+        }}>{isAr ? 'طلب إغلاق/حذف' : 'Request closure/deletion'}</button>
       </div>
     </div>
   );

@@ -2,6 +2,7 @@
 import type { Metadata, Viewport } from 'next';
 import { Cairo, Inter } from 'next/font/google';
 import { Providers } from './providers';
+import { PwaRegister } from '@/components/pwa-register';
 import {
   SITE_DESCRIPTION,
   SITE_IMAGE,
@@ -69,6 +70,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     >
       <body suppressHydrationWarning className="min-h-screen bg-background text-foreground antialiased selection:bg-orange-500 selection:text-white">
         <Providers>{children}</Providers>
+        <PwaRegister />
       </body>
     </html>
   );

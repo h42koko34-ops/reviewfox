@@ -9,9 +9,9 @@ export const PROFILE_COLUMNS =
 export const SAFE_COMPANY_COLUMNS =
   'id, name, status, default_lang, max_employees, current_employees_count, max_daily_claims_per_employee, reward_per_review, google_review_url, google_place_id, google_connected_email, google_connected_at, enabled_features, admin_permissions, timezone, created_at';
 export const CLAIM_COLUMNS =
-  'id, company_id, employee_id, expected_client_name, invoice_number, invoice_timestamp, verification_code, service_notes, voice_transcript, quick_tags, ocr_captured_name, client_phone, qr_scanned_at, client_device_hash, latitude, longitude, location_zone, status, matched_at, decided_by, decided_at, reward_amount_snapshot, created_at';
+  'id, company_id, employee_id, expected_client_name, invoice_number, invoice_timestamp, service_notes, voice_transcript, quick_tags, ocr_captured_name, location_zone, status, matched_at, decided_by, decided_at, reward_amount_snapshot, client_submission_id, created_at';
 export const REVIEW_COLUMNS =
-  'id, company_id, google_review_id, reviewer_name, review_text, rating, review_date, matched_claim_id, ai_confidence, ai_reasoning_ar, ai_reasoning_en, is_suspicious, created_at';
+  'id, company_id, google_review_id, reviewer_name, review_text, rating, review_date, matched_claim_id, candidate_claim_id, review_queue_status, reviewed_by, reviewed_at, review_reason, ai_confidence, ai_reasoning_ar, ai_reasoning_en, is_suspicious, created_at';
 
 export interface CompanyContext {
   id: string; status: string; enabled_features: EnabledFeatures | null;

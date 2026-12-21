@@ -101,6 +101,11 @@ export interface ActualReview {
   rating: number | null;
   review_date: string | null;
   matched_claim_id: string | null;
+  candidate_claim_id?: string | null;
+  review_queue_status?: 'open' | 'resolved' | 'dismissed';
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  review_reason?: string | null;
   /** Integer percentage, 0..100 (production schema; never 0..1). */
   ai_confidence: number | null;
   content_hash?: string | null;

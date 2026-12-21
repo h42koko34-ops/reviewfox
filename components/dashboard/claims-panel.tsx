@@ -85,7 +85,7 @@ export function ClaimsPanel({ initialClaims }: { company: Company; initialClaims
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
-                      {claim.status !== 'matched' && (
+                      {['pending', 'needs_review', 'fraud_flagged'].includes(claim.status) && (
                         <Button
                           size="sm"
                           variant="outline"
@@ -97,7 +97,7 @@ export function ClaimsPanel({ initialClaims }: { company: Company; initialClaims
                           <span>قبول يدوي</span>
                         </Button>
                       )}
-                      {claim.status !== 'rejected' && (
+                      {['pending', 'needs_review', 'fraud_flagged', 'matched'].includes(claim.status) && (
                         <Button
                           size="icon"
                           variant="outline"

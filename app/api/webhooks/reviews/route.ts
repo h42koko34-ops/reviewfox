@@ -180,6 +180,7 @@ export async function POST(request: NextRequest) {
     });
     const decision = decisionFor(aiResult);
     const matchedClaimId = decision ? aiResult.matched_claim_id : null;
+    const candidateClaimId = aiResult.matched_claim_id;
 
     const insertRow: Record<string, unknown> = {
       company_id: company.id,
@@ -188,6 +189,7 @@ export async function POST(request: NextRequest) {
       rating: payload.rating,
       review_date: payload.review_date,
       matched_claim_id: matchedClaimId,
+      candidate_claim_id: candidateClaimId,
       ai_confidence: aiResult.confidence,
       ai_reasoning_ar: aiResult.ai_reasoning_ar,
       ai_reasoning_en: aiResult.ai_reasoning_en,

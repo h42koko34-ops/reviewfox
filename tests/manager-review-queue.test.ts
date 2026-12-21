@@ -8,7 +8,7 @@ const migration = readFileSync(
   'utf8',
 );
 const dashboardActions = readFileSync(new URL('../app/dashboard/actions.ts', import.meta.url), 'utf8');
-const cron = readFileSync(new URL('../app/api/cron/sync-google-reviews/route.ts', import.meta.url), 'utf8');
+const cron = readFileSync(new URL('../lib/server/google-sync.ts', import.meta.url), 'utf8');
 const webhook = readFileSync(new URL('../app/api/webhooks/reviews/route.ts', import.meta.url), 'utf8');
 
 const now = new Date('2026-12-21T12:00:00Z');

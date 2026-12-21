@@ -56,7 +56,14 @@ export default async function SuperAdminPage({
       console.error('[ReviewFox] failed to load companies for super-admin', error);
       break;
     }
-    companies.push(...((data ?? []) as Company[]));
+    const rows = (data ?? []) as Company[];
+    if (rows.length) {
+      const { data: tokenRows } = await adminClient
+        .from('companies').select('id, google_refresh_token').in('id', rows.map((r) => r.id));
+      const connected = new Set((tokenRows ?? []).filter((r: { google_refresh_token?: string | null }) => r.google_refresh_token).map((r: { id: string }) => r.id));
+      rows.forEach((r) => { r.google_connected = connected.has(r.id); });
+    }
+    companies.push(...rows);
     if (!data || data.length < PAGE_SIZE) break;
   }
 

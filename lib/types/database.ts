@@ -39,9 +39,13 @@ export interface Company {
   max_daily_claims_per_employee: number;
   reward_per_review: number;
   google_connected_email?: string | null;
+  google_connected?: boolean;
   google_connected_at?: string | null;
   google_last_sync_at?: string | null;
   google_last_sync_status?: 'ok' | 'error' | 'partial' | null;
+  google_last_sync_count?: number | null;
+  google_sync_started_at?: string | null;
+  onboarding_completed_at?: string | null;
   currency_code?: string | null;
   timezone?: string | null;
   google_review_url: string | null;

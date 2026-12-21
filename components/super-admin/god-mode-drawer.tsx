@@ -201,7 +201,7 @@ export function GodModeDrawer({
   if (!open || !mounted) return null;
 
   const connectedEmail = company.google_connected_email;
-  const isGoogleConnected = Boolean(connectedEmail);
+  const isGoogleConnected = Boolean(company.google_connected);
 
   function addBranch() {
     setBranches((prev) => [
@@ -375,8 +375,8 @@ export function GodModeDrawer({
 
       <p className="text-xs text-zinc-400 leading-relaxed">
         {isAr
-          ? 'اربط حساب Google Business الرسمي الخاص بالشركة بضغطة زر واحدة ليقوم النظام بسحب التقييمات الجديدة ومطابقتها بالذكاء الاصطناعي وإضافة المكافآت للموظفين تلقائياً بدون أي تدخل يدوي.'
-          : 'Connect the official Google Business Profile with one click to automatically fetch new reviews, match them with AI, and reward employees.'}
+          ? 'اربط Google ثم اختر الفروع التابعة للشركة من لوحة مديرها؛ تُزامن التقييمات المختارة فقط ولا يوجد رد تلقائي على التقييمات.'
+          : 'Connect Google, then select the company locations in its dashboard; only selected reviews sync and there is no auto-reply.'}
       </p>
 
       <a

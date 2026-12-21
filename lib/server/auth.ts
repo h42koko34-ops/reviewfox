@@ -7,7 +7,7 @@ export const PROFILE_COLUMNS =
   'id, company_id, role, full_name, email, phone, avatar_url, preferred_lang, employee_promo_code, desk_number, location_id, points, fraud_warnings, is_active, created_at';
 /** Company columns safe to return to any client. Never add secret/token columns here. */
 export const SAFE_COMPANY_COLUMNS =
-  'id, name, status, default_lang, max_employees, current_employees_count, max_daily_claims_per_employee, reward_per_review, google_review_url, google_place_id, google_connected_email, google_connected_at, google_last_sync_at, google_last_sync_status, currency_code, enabled_features, admin_permissions, timezone, created_at';
+  'id, name, status, default_lang, max_employees, current_employees_count, max_daily_claims_per_employee, reward_per_review, google_review_url, google_place_id, google_connected_email, google_connected_at, google_last_sync_at, google_last_sync_status, google_last_sync_count, google_sync_started_at, onboarding_completed_at, currency_code, enabled_features, admin_permissions, timezone, created_at';
 export const CLAIM_COLUMNS =
   'id, company_id, employee_id, expected_client_name, invoice_number, invoice_timestamp, service_notes, voice_transcript, quick_tags, ocr_captured_name, location_zone, location_id, status, matched_at, decided_by, decided_at, reward_amount_snapshot, client_submission_id, created_at';
 export const REVIEW_COLUMNS =

@@ -5,14 +5,15 @@ import { useEffect, useState } from 'react';
 import { Building2, CheckCircle2, Link2, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLanguage } from '@/lib/i18n/language-context';
-import type { Company, PreClaim, Profile } from '@/lib/types/database';
-import type { ClaimWithEmployee, ManagerQueueCounts, ManagerQueueItem, ManagerQueueMetrics } from '@/lib/types/dashboard';
+import type { Company, Profile } from '@/lib/types/database';
+import type { ClaimWithEmployee, ManagerQueueCounts, ManagerQueueItem, ManagerQueueMetrics, OwnerRoiDashboard } from '@/lib/types/dashboard';
+import type { RoiPreset } from '@/lib/owner/roi';
 import { OverviewStats } from '@/components/dashboard/overview-stats';
 import { FeatureShowcase } from '@/components/dashboard/feature-showcase';
 import { EmployeesPanel } from '@/components/dashboard/employees-panel';
 import { ClaimsPanel } from '@/components/dashboard/claims-panel';
 import { ManagerReviewQueuePanel } from '@/components/dashboard/manager-review-queue-panel';
-import { PayrollPanel } from '@/components/dashboard/payroll-panel';
+import { OwnerRoiPanel } from '@/components/dashboard/owner-roi-panel';
 import { ProfileSettingsModal } from '@/components/account/profile-settings-modal';
 
 // Safe company shape only: secret/token columns never reach the client.
@@ -27,9 +28,11 @@ interface DashboardClientProps {
   queueTotal: number;
   queueCounts?: ManagerQueueCounts;
   queueMetrics?: ManagerQueueMetrics;
+  roiDashboard: OwnerRoiDashboard | null;
+  roiPreset: RoiPreset;
 }
 
-export function DashboardClient({ company, employees, claims, claimCounts, queueItems, queueTotal, queueCounts, queueMetrics }: DashboardClientProps) {
+export function DashboardClient({ company, employees, claims, claimCounts, queueItems, queueTotal, queueCounts, queueMetrics, roiDashboard, roiPreset }: DashboardClientProps) {
   const { t, dir } = useLanguage();
   const isAr = dir === 'rtl';
   const [activeTab, setActiveTab] = useState<'queue' | 'employees' | 'claims'>((queueCounts?.actionable ?? queueTotal) > 0 ? 'queue' : 'employees');
@@ -58,7 +61,6 @@ export function DashboardClient({ company, employees, claims, claimCounts, queue
   const pendingCount = claimCounts?.pending ?? claims.filter((c) => c.status === 'pending').length;
   const needsReviewCount = claimCounts?.needs_review ?? claims.filter((c) => c.status === 'needs_review').length;
   const suspiciousCount = (claimCounts?.fraud_flagged ?? claims.filter((c) => c.status === 'fraud_flagged').length) + (queueCounts?.suspiciousUnlinked ?? 0);
-  const matchedClaims: PreClaim[] = claims.filter((c) => c.status === 'matched');
 
   const connectedEmail = company.google_connected_email;
   const isGoogleConnected = Boolean(connectedEmail);
@@ -85,7 +87,7 @@ export function DashboardClient({ company, employees, claims, claimCounts, queue
       </div>
 
       {/* كارت ربط حساب Google Business الخاص بمدير الشركة */}
-      <div className="rounded-2xl border border-orange-500/30 bg-gradient-to-r from-orange-500/10 via-white to-white dark:from-orange-500/10 dark:via-zinc-900 dark:to-zinc-900 p-5 shadow-sm">
+      <div id="google-connect" className="rounded-2xl border border-orange-500/30 bg-gradient-to-r from-orange-500/10 via-white to-white dark:from-orange-500/10 dark:via-zinc-900 dark:to-zinc-900 p-5 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 flex-wrap">
@@ -136,6 +138,19 @@ export function DashboardClient({ company, employees, claims, claimCounts, queue
           </a>
         </div>
       </div>
+
+      <OwnerRoiPanel
+        company={company}
+        initialDashboard={roiDashboard}
+        initialPreset={roiPreset}
+        onNavigate={(target) => {
+          if (target === 'google') {
+            document.getElementById('google-connect')?.scrollIntoView({ behavior: 'smooth' });
+          } else {
+            setActiveTab(target);
+          }
+        }}
+      />
 
       <OverviewStats
         totalEmployees={company.current_employees_count}
@@ -196,15 +211,13 @@ export function DashboardClient({ company, employees, claims, claimCounts, queue
             />
           )}
           {activeTab === 'employees' && (
-            <EmployeesPanel company={company} initialEmployees={employees} />
+            <EmployeesPanel company={company} initialEmployees={employees} locations={roiDashboard?.locations ?? []} />
           )}
           {activeTab === 'claims' && (
             <ClaimsPanel company={company} initialClaims={claims} />
           )}
         </div>
       </div>
-
-      <PayrollPanel company={company} employees={employees} matchedClaims={matchedClaims} />
     </div>
   );
 }

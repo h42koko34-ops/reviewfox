@@ -26,6 +26,7 @@ export interface AdminPermissions {
   can_approve_needs_review: boolean;
   can_edit_reward_amount: boolean;
   can_view_ai_reasoning: boolean;
+  can_view_financials: boolean;
 }
 
 export interface Company {
@@ -39,6 +40,9 @@ export interface Company {
   reward_per_review: number;
   google_connected_email?: string | null;
   google_connected_at?: string | null;
+  google_last_sync_at?: string | null;
+  google_last_sync_status?: 'ok' | 'error' | 'partial' | null;
+  currency_code?: string | null;
   timezone?: string | null;
   google_review_url: string | null;
   google_place_id: string | null;
@@ -58,6 +62,7 @@ export interface Profile {
   preferred_lang: LangCode;
   employee_promo_code: string | null;
   desk_number: string | null;
+  location_id?: string | null;
   points: number;
   fraud_warnings: number;
   is_active: boolean;
@@ -83,6 +88,7 @@ export interface PreClaim {
   latitude?: number | null;
   longitude?: number | null;
   location_zone?: string | null;
+  location_id?: string | null;
   status: ClaimStatus;
   matched_at?: string | null;
   decided_by?: string | null;
@@ -102,6 +108,7 @@ export interface ActualReview {
   review_date: string | null;
   matched_claim_id: string | null;
   candidate_claim_id?: string | null;
+  location_id?: string | null;
   review_queue_status?: 'open' | 'resolved' | 'dismissed';
   reviewed_by?: string | null;
   reviewed_at?: string | null;

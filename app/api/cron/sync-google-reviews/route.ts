@@ -27,6 +27,9 @@ interface CompanyRow {
   google_location_name?: string | null;
 }
 
+interface DiscoveredLocation { path: string; title: string | null }
+interface SyncLocation { path: string; locationId: string | null }
+
 interface GoogleReview {
   googleReviewId: string | null;
   reviewerName: string;
@@ -100,8 +103,8 @@ async function getAccessToken(
 }
 
 /** All locations for the connected Google account(s), paginated. */
-async function discoverLocations(accessToken: string): Promise<string[]> {
-  const locations: string[] = [];
+async function discoverLocations(accessToken: string): Promise<DiscoveredLocation[]> {
+  const locations: DiscoveredLocation[] = [];
   let accountPageToken: string | undefined;
   do {
     const url = new URL('https://mybusinessaccountmanagement.googleapis.com/v1/accounts');
@@ -126,8 +129,8 @@ async function discoverLocations(accessToken: string): Promise<string[]> {
           headers: { Authorization: `Bearer ${accessToken}` },
         });
         if (!loc.ok) break;
-        const locs = Array.isArray(loc.data?.locations) ? (loc.data.locations as { name?: string }[]) : [];
-        for (const l of locs) if (l.name) locations.push(`${account.name}/${l.name}`);
+        const locs = Array.isArray(loc.data?.locations) ? (loc.data.locations as { name?: string; title?: string }[]) : [];
+        for (const l of locs) if (l.name) locations.push({ path: `${account.name}/${l.name}`, title: l.title?.trim().slice(0,160) || null });
         locPageToken = typeof loc.data?.nextPageToken === 'string' ? loc.data.nextPageToken : undefined;
       } while (locPageToken);
     }
@@ -137,42 +140,82 @@ async function discoverLocations(accessToken: string): Promise<string[]> {
 }
 
 /**
- * Location paths to sync: stored google_location_name, any branch rows from
- * the company_locations table from the migration, plus every
- * location discovered on the Google account (not just the first).
+ * Location paths to sync, each resolved to an explicit company_locations
+ * branch row so synced reviews carry branch attribution. Stored paths,
+ * existing branch rows and every discovered Google location are included.
  */
 async function locationsForCompany(
   admin: Admin,
   company: CompanyRow,
   accessToken: string,
-): Promise<string[]> {
-  const paths = new Set<string>();
-  if (company.google_location_name) paths.add(company.google_location_name);
+): Promise<SyncLocation[]> {
+  const titles = new Map<string, string | null>();
+  if (company.google_location_name) titles.set(company.google_location_name, null);
+  const knownIds = new Map<string, string>();
   try {
     const { data, error } = await admin
       .from('company_locations')
-      .select('google_location_name')
+      .select('id, name, google_location_name')
       .eq('company_id', company.id);
     if (!error && Array.isArray(data)) {
-      for (const row of data as { google_location_name?: string | null }[]) {
-        if (row.google_location_name) paths.add(row.google_location_name);
+      for (const row of data as { id: string; name?: string; google_location_name?: string | null }[]) {
+        if (row.google_location_name) {
+          titles.set(row.google_location_name, row.name ?? null);
+          knownIds.set(row.google_location_name, row.id);
+        }
       }
     }
   } catch {
     /* locations table not migrated yet — safe fallback below */
   }
-  const discovered = await discoverLocations(accessToken).catch(() => [] as string[]);
-  for (const p of discovered) paths.add(p);
+  const discovered = await discoverLocations(accessToken).catch(() => [] as DiscoveredLocation[]);
+  for (const loc of discovered) titles.set(loc.path, loc.title ?? titles.get(loc.path) ?? null);
   if (!company.google_location_name && discovered.length) {
-    // Remember a primary location for display/debugging; ignore if the
-    // column does not exist yet.
     await admin
       .from('companies')
-      .update({ google_location_name: discovered[0] })
+      .update({ google_location_name: discovered[0].path })
       .eq('id', company.id)
       .then(() => undefined, () => undefined);
   }
-  return [...paths];
+  const result: SyncLocation[] = [];
+  for (const [path, title] of titles) {
+    let locationId = knownIds.get(path) ?? null;
+    if (!locationId) {
+      try {
+        const { data, error } = await admin
+          .from('company_locations')
+          .insert({
+            company_id: company.id,
+            name: title || `Google branch ${path.split('/').pop() ?? ''}`.trim(),
+            google_location_name: path,
+          })
+          .select('id')
+          .single();
+        if (!error && data) locationId = data.id;
+        else {
+          const { data: existing } = await admin
+            .from('company_locations').select('id')
+            .eq('company_id', company.id).eq('google_location_name', path).maybeSingle();
+          locationId = existing?.id ?? null;
+        }
+      } catch { locationId = null; }
+    }
+    result.push({ path, locationId });
+  }
+  return result;
+}
+
+async function recordSyncState(
+  admin: Admin, companyId: string,
+  status: 'ok' | 'error' | 'partial', errorText: string | null,
+) {
+  try {
+    await admin.from('companies').update({
+      google_last_sync_at: new Date().toISOString(),
+      google_last_sync_status: status,
+      google_last_sync_error: errorText,
+    }).eq('id', companyId);
+  } catch { /* pre-migration schema: sync itself must not fail */ }
 }
 
 /** Paginated reviews for one location (newest first), bounded per run. */
@@ -259,14 +302,19 @@ async function applyDecision(
 async function syncCompany(admin: Admin, company: CompanyRow): Promise<number> {
   let synced = 0;
   const accessToken = await getAccessToken(admin, company);
-  if (!accessToken) return 0;
+  if (!accessToken) {
+    await recordSyncState(admin, company.id, 'error', 'google_access_token_failed');
+    return 0;
+  }
   const locations = await locationsForCompany(admin, company, accessToken);
+  let locationFailures = 0;
 
-  for (const locationPath of locations) {
+  for (const { path: locationPath, locationId } of locations) {
     let googleReviews: GoogleReview[] = [];
     try {
       googleReviews = await fetchLocationReviews(accessToken, locationPath);
     } catch {
+      locationFailures += 1;
       console.error('[ReviewFox][cron] location fetch failed; continuing with other locations.');
       continue;
     }
@@ -274,11 +322,11 @@ async function syncCompany(admin: Admin, company: CompanyRow): Promise<number> {
       try {
         // Dedupe by stable Google review id; fall back to name+date for
         // legacy rows / pre-migration schema.
-        let existing: { id: string; reviewer_name: string | null; review_text: string | null; rating: number | null; matched_claim_id: string | null } | null = null;
+        let existing: { id: string; reviewer_name: string | null; review_text: string | null; rating: number | null; matched_claim_id: string | null; location_id?: string | null } | null = null;
         if (gReview.googleReviewId) {
           const byId = await admin
             .from('actual_reviews')
-            .select('id, reviewer_name, review_text, rating, matched_claim_id')
+            .select('id, reviewer_name, review_text, rating, matched_claim_id, location_id')
             .eq('company_id', company.id)
             .eq('google_review_id', gReview.googleReviewId)
             .maybeSingle();
@@ -287,7 +335,7 @@ async function syncCompany(admin: Admin, company: CompanyRow): Promise<number> {
         if (!existing) {
           const byName = await admin
             .from('actual_reviews')
-            .select('id, reviewer_name, review_text, rating, matched_claim_id')
+            .select('id, reviewer_name, review_text, rating, matched_claim_id, location_id')
             .eq('company_id', company.id)
             .eq('reviewer_name', gReview.reviewerName)
             .eq('review_date', gReview.reviewDateIso)
@@ -302,6 +350,7 @@ async function syncCompany(admin: Admin, company: CompanyRow): Promise<number> {
           if ((existing.review_text ?? '') !== gReview.reviewText) patch.review_text = gReview.reviewText;
           if (existing.rating !== gReview.rating) patch.rating = gReview.rating;
           if (gReview.googleReviewId) patch.google_review_id = gReview.googleReviewId;
+          if (locationId && !existing.location_id) patch.location_id = locationId;
           if (Object.keys(patch).length) {
             const upd = await admin
               .from('actual_reviews')
@@ -328,6 +377,7 @@ async function syncCompany(admin: Admin, company: CompanyRow): Promise<number> {
           review_date: gReview.reviewDateIso,
           matched_claim_id: matchedClaimId,
           candidate_claim_id: candidateClaimId,
+          location_id: locationId,
           ai_confidence: aiResult.confidence,
           ai_reasoning_ar: aiResult.ai_reasoning_ar,
           ai_reasoning_en: aiResult.ai_reasoning_en,
@@ -392,6 +442,12 @@ async function syncCompany(admin: Admin, company: CompanyRow): Promise<number> {
     console.error('[ReviewFox][cron] unmatched-retry pass failed.');
   }
 
+  await recordSyncState(
+    admin, company.id,
+    locations.length === 0 || locationFailures > 0 ? 'partial' : 'ok',
+    locations.length === 0 ? 'no_google_locations'
+      : locationFailures > 0 ? 'some_locations_failed' : null,
+  );
   return synced;
 }
 

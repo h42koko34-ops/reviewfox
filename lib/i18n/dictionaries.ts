@@ -86,7 +86,8 @@ export interface Dictionary {
       | 'can_export_excel'
       | 'can_approve_needs_review'
       | 'can_edit_reward_amount'
-      | 'can_view_ai_reasoning',
+      | 'can_view_ai_reasoning'
+      | 'can_view_financials',
       ToggleCopy
     >;
     employees: {
@@ -321,6 +322,7 @@ const en: Dictionary = {
       can_approve_needs_review: { label: 'Approve Needs-Review', desc: 'Allow manual approval of flagged claims.' },
       can_edit_reward_amount: { label: 'Edit Reward Amount', desc: 'Allow changing the reward per review.' },
       can_view_ai_reasoning: { label: 'View AI Reasoning', desc: 'Allow viewing AI confidence & reasoning.' },
+      can_view_financials: { label: 'View Financials', desc: 'Allow viewing rewards, payroll and cost metrics.' },
     },
     employees: {
       addNew: 'Add Employee',
@@ -561,6 +563,7 @@ const ar: Dictionary = {
       can_approve_needs_review: { label: 'اعتماد المراجعات المعلقة', desc: 'السماح بالاعتماد اليدوي للمطالبات المعلقة.' },
       can_edit_reward_amount: { label: 'تعديل قيمة المكافأة', desc: 'السماح بتغيير مكافأة كل تقييم.' },
       can_view_ai_reasoning: { label: 'عرض تحليل الذكاء الاصطناعي', desc: 'السماح بعرض نسبة الثقة وتحليل الذكاء الاصطناعي.' },
+      can_view_financials: { label: 'عرض البيانات المالية', desc: 'السماح بعرض المكافآت والرواتب ومقاييس التكلفة.' },
     },
     employees: {
       addNew: 'إضافة موظف',

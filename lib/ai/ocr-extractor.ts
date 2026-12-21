@@ -113,7 +113,7 @@ export async function extractFromImage(imageBase64: string, mimeType: string): P
       responseMimeType: 'application/json',
       responseSchema: RESPONSE_SCHEMA,
       temperature: 0.1,
-      abortSignal: AbortSignal.timeout(30_000),
+      abortSignal: AbortSignal.timeout(15_000),
     },
   });
   const rawText = response.text;

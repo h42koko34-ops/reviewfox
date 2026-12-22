@@ -54,7 +54,10 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#07090e',
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#fffaf3' },
+    { media: '(prefers-color-scheme: dark)', color: '#07090e' },
+  ],
   width: 'device-width',
   initialScale: 1,
   // Zoom stays enabled for accessibility (no maximumScale/userScalable).

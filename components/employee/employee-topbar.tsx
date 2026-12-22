@@ -2,16 +2,15 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useTheme } from 'next-themes';
-import { Globe, LogOut, Moon, Sun, Zap } from 'lucide-react';
+import { Globe, LogOut, Zap } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/lib/i18n/language-context';
 import { createClient } from '@/lib/supabase/client';
 import { clearClientCaches } from '@/components/session';
 import { NotificationCenter } from '@/components/alerts/notification-center';
+import { ThemeToggle } from '@/components/theme-toggle';
 
 export function EmployeeTopbar({ fullName, points, initialUnread = 0 }: { fullName: string; points: number; initialUnread?: number }) {
-  const { theme, setTheme } = useTheme();
   const { language, toggleLanguage, t } = useLanguage();
   const router = useRouter();
 
@@ -45,10 +44,7 @@ export function EmployeeTopbar({ fullName, points, initialUnread = 0 }: { fullNa
             <Globe className="h-4 w-4" />
             <span className="ms-1 text-[10px] font-bold">{language === 'ar' ? 'EN' : 'AR'}</span>
           </Button>
-          <Button variant="ghost" size="icon" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="h-9 w-9">
-            <Sun className="h-4 w-4 dark:hidden" />
-            <Moon className="hidden h-4 w-4 dark:block" />
-          </Button>
+          <ThemeToggle />
           <Button variant="ghost" size="icon" onClick={handleLogout} className="h-9 w-9">
             <LogOut className="h-4 w-4" />
           </Button>

@@ -4,16 +4,15 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
-import { useTheme } from 'next-themes';
-import { Globe, LogOut, Moon, Store, Sun } from 'lucide-react';
+import { Globe, LogOut, Store } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/lib/i18n/language-context';
 import { createClient } from '@/lib/supabase/client';
 import { clearClientCaches } from '@/components/session';
 import { NotificationCenter } from '@/components/alerts/notification-center';
+import { ThemeToggle } from '@/components/theme-toggle';
 
 export function DashboardNavbar({ companyName, initialUnread = 0 }: { companyName: string; initialUnread?: number }) {
-  const { theme, setTheme } = useTheme();
   const { language, toggleLanguage, t } = useLanguage();
   const router = useRouter();
 
@@ -55,10 +54,7 @@ export function DashboardNavbar({ companyName, initialUnread = 0 }: { companyNam
             <span className="ms-1 text-xs font-bold">{language === 'ar' ? 'EN' : 'AR'}</span>
           </Button>
 
-          <Button variant="ghost" size="icon" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
-            <Sun className="h-4 w-4 dark:hidden" />
-            <Moon className="hidden h-4 w-4 dark:block" />
-          </Button>
+          <ThemeToggle />
 
           <Button variant="ghost" size="icon" onClick={handleLogout} aria-label="logout">
             <LogOut className="h-4 w-4" />

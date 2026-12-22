@@ -254,3 +254,30 @@ export const ACHIEVEMENT_LABELS: Record<string, { ar: string; en: string }> = {
   weekly_goal: { ar: 'هدف الأسبوع', en: 'Weekly goal' },
   activity_streak_3: { ar: 'نشاط 3 أيام', en: '3 active days' },
 };
+
+/** Short human label per type, for aggregate measurement rows. Never raw keys. */
+export const NOTIFICATION_TYPE_LABELS: Record<NotificationType, { ar: string; en: string }> = {
+  negative_review: { ar: 'تقييم سلبي', en: 'Negative review' },
+  claims_attention: { ar: 'مطالبات تنتظر قرارًا', en: 'Claims awaiting decision' },
+  google_sync_failed: { ar: 'توقف مزامنة Google', en: 'Google sync stopped' },
+  invitation_expired: { ar: 'دعوة منتهية', en: 'Expired invitation' },
+  onboarding_incomplete: { ar: 'إعداد غير مكتمل', en: 'Incomplete setup' },
+  inactive_employees: { ar: 'موظفون بلا نشاط', en: 'Inactive employees' },
+  inactive_branches: { ar: 'فروع بلا نشاط', en: 'Inactive branches' },
+  weekly_summary: { ar: 'الملخص الأسبوعي', en: 'Weekly summary' },
+  claim_matched: { ar: 'مطابقة مطالبة', en: 'Claim matched' },
+  claim_rejected: { ar: 'مطالبة غير مقبولة', en: 'Claim not accepted' },
+  daily_limit_near: { ar: 'الاقتراب من الحد اليومي', en: 'Near daily limit' },
+  goal_reached: { ar: 'تحقيق الهدف الأسبوعي', en: 'Weekly goal reached' },
+  reply_approved_not_copied: { ar: 'رد معتمد لم يُنسخ', en: 'Approved reply not copied' },
+  reply_google_rejected: { ar: 'رد رفضه Google', en: 'Reply rejected by Google' },
+  billing_invoice_issued: { ar: 'فاتورة صادرة', en: 'Invoice issued' },
+  billing_due_soon: { ar: 'استحقاق قريب', en: 'Due soon' },
+  billing_overdue: { ar: 'فاتورة متأخرة', en: 'Overdue invoice' },
+  billing_pilot_ending: { ar: 'انتهاء Pilot أو التجربة', en: 'Pilot/trial ending' },
+};
+
+export function notificationTypeLabel(type: string, lang: 'ar' | 'en'): string {
+  if (isNotificationType(type)) return NOTIFICATION_TYPE_LABELS[type][lang];
+  return lang === 'ar' ? 'تنبيه آخر' : 'Other alert';
+}

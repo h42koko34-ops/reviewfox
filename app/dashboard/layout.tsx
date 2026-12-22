@@ -56,7 +56,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   const unread = await unreadNotificationCount(ctx.adminClient, ctx.profile.id);
 
   return (
-    <div className="min-h-screen bg-transparent text-white">
+    <div className="min-h-screen bg-transparent text-zinc-900 dark:text-white">
       <DashboardNavbar companyName={ctx.company.name ?? ''} initialUnread={unread} />
       <main className="relative z-10">{children}</main>
     </div>

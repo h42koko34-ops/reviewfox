@@ -4,16 +4,15 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
-import { useTheme } from 'next-themes';
-import { Globe, LogOut, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { Globe, LogOut, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/lib/i18n/language-context';
 import { createClient } from '@/lib/supabase/client';
 import { clearClientCaches } from '@/components/session';
+import { ThemeToggle } from '@/components/theme-toggle';
 
 // النافبار الأساسي للموظفين ومديري الشركات
 export function Navbar() {
-  const { theme, setTheme } = useTheme();
   const { language, toggleLanguage } = useLanguage();
   const router = useRouter();
 
@@ -49,15 +48,7 @@ export function Navbar() {
             <span className="ms-1 text-xs font-bold">{language === 'ar' ? 'EN' : 'AR'}</span>
           </Button>
 
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            aria-label="toggle theme"
-          >
-            <Sun className="h-4 w-4 dark:hidden" />
-            <Moon className="hidden h-4 w-4 dark:block" />
-          </Button>
+          <ThemeToggle />
 
           <Button variant="ghost" size="icon" onClick={handleLogout} aria-label="logout">
             <LogOut className="h-4 w-4" />
@@ -70,7 +61,6 @@ export function Navbar() {
 
 // نافبار مدير النظام (Super Admin)
 export function SuperAdminNavbar() {
-  const { theme, setTheme } = useTheme();
   const { language, toggleLanguage, t } = useLanguage();
   const router = useRouter();
 
@@ -111,15 +101,7 @@ export function SuperAdminNavbar() {
             <span className="ms-1 text-xs font-bold">{language === 'ar' ? 'EN' : 'AR'}</span>
           </Button>
 
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            aria-label="toggle theme"
-          >
-            <Sun className="h-4 w-4 dark:hidden" />
-            <Moon className="hidden h-4 w-4 dark:block" />
-          </Button>
+          <ThemeToggle />
 
           <Button variant="ghost" size="icon" onClick={handleLogout} aria-label="logout">
             <LogOut className="h-4 w-4" />

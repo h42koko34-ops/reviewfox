@@ -9,9 +9,10 @@ import {
 } from '@/components/ui/sheet';
 import { useLanguage } from '@/lib/i18n/language-context';
 import {
-  NOTIFICATION_TYPES, notificationCopy,
+  NOTIFICATION_TYPES, notificationCopy, notificationTypeLabel,
   type AppNotification, type NotificationPreferences, type NotificationType,
 } from '@/lib/alerts/alerts';
+import { relativeTime } from '@/lib/alerts/relative-time';
 import {
   actOnNotification, dismissNotification, getNotificationCenter,
   getRetentionMetrics, markNotificationRead, muteNotifications,
@@ -44,35 +45,66 @@ export function NotificationCenter({ initialUnread = 0 }: { initialUnread?: numb
   const [metrics, setMetrics] = useState<unknown>(null);
   const [showPrefs, setShowPrefs] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const result = await getNotificationCenter();
-    if (result.success) {
-      setItems(result.notifications ?? []);
-      setUnread(result.unread ?? 0);
-      setPrefs(result.preferences ?? null);
-      setSettings(result.companySettings ?? null);
-      if (result.companySettings) {
-        const m = await getRetentionMetrics();
-        if (m.success) setMetrics(m.metrics);
+    setLoadError(false);
+    try {
+      const [result, metricsResult] = await Promise.allSettled([
+        getNotificationCenter(),
+        getRetentionMetrics(),
+      ]);
+      if (result.status === 'fulfilled' && result.value.success) {
+        setItems(result.value.notifications ?? []);
+        setUnread(result.value.unread ?? 0);
+        setPrefs(result.value.preferences ?? null);
+        setSettings(result.value.companySettings ?? null);
+        if (result.value.companySettings
+          && metricsResult.status === 'fulfilled' && metricsResult.value.success) {
+          setMetrics(metricsResult.value.metrics);
+        }
+      } else {
+        setLoadError(true);
       }
+    } catch {
+      setLoadError(true);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, []);
+
+  function failNotice() {
+    setNotice(ar ? 'حصلت مشكلة، جرّب تاني.' : 'Something went wrong, try again.');
+  }
 
 
   async function onRead(item: AppNotification) {
+    const prevItems = items;
+    const prevUnread = unread;
     setItems((prev) => prev.map((n) => n.id === item.id
       ? { ...n, readAt: new Date().toISOString() } : n));
     setUnread((u) => Math.max(0, u - (item.readAt ? 0 : 1)));
-    await markNotificationRead(item.id);
+    const result = await markNotificationRead(item.id).catch(() => ({ success: false }));
+    if (!result.success) {
+      setItems(prevItems);
+      setUnread(prevUnread);
+      failNotice();
+    }
   }
 
   async function onDismiss(item: AppNotification) {
+    const prevItems = items;
+    const prevUnread = unread;
     setItems((prev) => prev.filter((n) => n.id !== item.id));
     if (!item.readAt) setUnread((u) => Math.max(0, u - 1));
-    await dismissNotification(item.id);
+    const result = await dismissNotification(item.id).catch(() => ({ success: false }));
+    if (!result.success) {
+      setItems(prevItems);
+      setUnread(prevUnread);
+      failNotice();
+    }
   }
 
   async function toggleType(type: NotificationType) {
@@ -80,11 +112,16 @@ export function NotificationCenter({ initialUnread = 0 }: { initialUnread?: numb
     const disabled = prefs.disabledTypes.includes(type)
       ? prefs.disabledTypes.filter((t) => t !== type)
       : [...prefs.disabledTypes, type];
+    const prev = prefs;
     const next = { ...prefs, disabledTypes: disabled };
     setPrefs(next);
-    await updateNotificationPreferences({
+    const result = await updateNotificationPreferences({
       disabledTypes: disabled, quietStart: next.quietStart, quietEnd: next.quietEnd,
-    });
+    }).catch(() => ({ success: false }));
+    if (!result.success) {
+      setPrefs(prev);
+      failNotice();
+    }
   }
 
   const metricsObj = metrics as {
@@ -95,50 +132,68 @@ export function NotificationCenter({ initialUnread = 0 }: { initialUnread?: numb
   return (
     <Sheet open={open} onOpenChange={(next) => { setOpen(next); if (next) void load(); }}>
       <SheetTrigger render={
-        <Button variant="ghost" size="icon" className="relative h-9 w-9"
+        <Button variant="ghost" size="icon" className="relative h-11 w-11"
           aria-label={ar ? 'الإشعارات' : 'Notifications'} />
       }>
-          <Bell className="h-4 w-4" />
+          <Bell className="h-5 w-5" />
           {unread > 0 && (
             <span className="absolute -end-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-orange-500 px-1 text-[10px] font-bold text-white">
               {unread > 99 ? '99+' : unread}
             </span>
           )}
       </SheetTrigger>
-      <SheetContent side={ar ? 'left' : 'right'} className="w-full max-w-md overflow-y-auto">
+      <SheetContent side={ar ? 'left' : 'right'} className="w-full max-w-md overflow-y-auto bg-popover pb-[env(safe-area-inset-bottom)] text-popover-foreground">
         <SheetHeader>
           <SheetTitle>{ar ? 'الإشعارات' : 'Notifications'}</SheetTitle>
         </SheetHeader>
         <div className="space-y-3 px-4 pb-6">
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => setShowPrefs((v) => !v)}>
+            <Button variant="outline" size="sm" className="min-h-11" onClick={() => setShowPrefs((v) => !v)}>
               <Settings2 className="me-1 h-3.5 w-3.5" />
               {ar ? 'التفضيلات والكتم' : 'Preferences & mute'}
             </Button>
-            <Button variant="outline" size="sm"
-              onClick={async () => { await muteNotifications(24); void load(); }}>
+            <Button variant="outline" size="sm" className="min-h-11"
+              onClick={async () => {
+                const r = await muteNotifications(24).catch(() => ({ success: false }));
+                if (r.success) {
+                  setNotice(ar ? 'تم الكتم لمدة 24 ساعة.' : 'Muted for 24 hours.');
+                  void load();
+                } else failNotice();
+              }}>
               <BellOff className="me-1 h-3.5 w-3.5" />
               {ar ? 'كتم 24 ساعة' : 'Mute 24h'}
             </Button>
             {prefs?.mutedUntil && new Date(prefs.mutedUntil) > new Date() && (
-              <Button variant="ghost" size="sm"
-                onClick={async () => { await muteNotifications(0); void load(); }}>
+              <Button variant="ghost" size="sm" className="min-h-11"
+                onClick={async () => {
+                  const r = await muteNotifications(0).catch(() => ({ success: false }));
+                  if (r.success) {
+                    setNotice(ar ? 'تم إلغاء الكتم.' : 'Unmuted.');
+                    void load();
+                  } else failNotice();
+                }}>
                 {ar ? 'إلغاء الكتم' : 'Unmute'}
               </Button>
             )}
           </div>
+
+          {notice && (
+            <p role="status" className="rounded-xl border border-orange-500/40 bg-orange-500/10 px-3 py-2 text-xs font-semibold">
+              {notice}
+            </p>
+          )}
 
           {showPrefs && prefs && (
             <div className="space-y-3 rounded-2xl border border-zinc-200 p-3 dark:border-zinc-800">
               <p className="text-xs font-bold">{ar ? 'أنواع التنبيهات' : 'Alert types'}</p>
               <div className="grid grid-cols-1 gap-1.5">
                 {NOTIFICATION_TYPES.map((type) => (
-                  <label key={type} className="flex items-center justify-between gap-2 text-xs">
+                  <label key={type} className="flex min-h-11 items-center justify-between gap-2 text-xs">
                     <span>{notificationCopy(type, {}, language).title}</span>
-                    <input type="checkbox"
+                    <input type="checkbox" className="h-5 w-5 shrink-0"
                       checked={!prefs.disabledTypes.includes(type)}
                       onChange={() => void toggleType(type)}
-                      aria-label={type} />
+                      aria-label={notificationCopy(type, {}, language).title} />
                   </label>
                 ))}
               </div>
@@ -155,10 +210,14 @@ export function NotificationCenter({ initialUnread = 0 }: { initialUnread?: numb
                   placeholder={settings ? String(settings.quietEnd) : '8'}
                   onChange={(e) => setPrefs({ ...prefs, quietEnd: e.target.value === '' ? null : Number(e.target.value) })}
                   aria-label={ar ? 'نهاية الهدوء' : 'Quiet end'} />
-                <Button size="sm" variant="outline" onClick={() => void updateNotificationPreferences({
-                  disabledTypes: prefs.disabledTypes,
-                  quietStart: prefs.quietStart, quietEnd: prefs.quietEnd,
-                })}>{ar ? 'حفظ' : 'Save'}</Button>
+                <Button size="sm" variant="outline" className="min-h-11" onClick={async () => {
+                  const r = await updateNotificationPreferences({
+                    disabledTypes: prefs.disabledTypes,
+                    quietStart: prefs.quietStart, quietEnd: prefs.quietEnd,
+                  }).catch(() => ({ success: false }));
+                  if (r.success) setNotice(ar ? 'تم حفظ التفضيلات.' : 'Preferences saved.');
+                  else failNotice();
+                }}>{ar ? 'حفظ' : 'Save'}</Button>
               </div>
 
               {settings && (
@@ -178,10 +237,15 @@ export function NotificationCenter({ initialUnread = 0 }: { initialUnread?: numb
                   </label>
                   <label className="flex items-center justify-between text-xs">
                     {ar ? 'الحرج يتجاوز الهدوء والكتم' : 'Critical bypasses quiet/mute'}
-                    <input type="checkbox" checked={settings.criticalBypass}
+                    <input type="checkbox" className="h-5 w-5 shrink-0" checked={settings.criticalBypass}
                       onChange={(e) => setSettings({ ...settings, criticalBypass: e.target.checked })} />
                   </label>
-                  <Button size="sm" onClick={() => void updateCompanyAlertSettings(settings)}>
+                  <Button size="sm" className="min-h-11" onClick={async () => {
+                    const r = await updateCompanyAlertSettings(settings)
+                      .catch(() => ({ success: false }));
+                    if (r.success) setNotice(ar ? 'تم حفظ إعدادات الشركة.' : 'Company settings saved.');
+                    else failNotice();
+                  }}>
                     {ar ? 'حفظ إعدادات الشركة' : 'Save company settings'}
                   </Button>
                 </div>
@@ -189,8 +253,28 @@ export function NotificationCenter({ initialUnread = 0 }: { initialUnread?: numb
             </div>
           )}
 
-          {loading && <p className="text-sm text-zinc-500">{ar ? 'جارٍ التحميل…' : 'Loading…'}</p>}
-          {!loading && items.length === 0 && (
+          {loading && items.length === 0 && (
+            <div aria-busy="true" aria-label={ar ? 'جارٍ تحميل الإشعارات' : 'Loading notifications'} className="space-y-3">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="animate-pulse rounded-2xl border border-zinc-200 p-3 dark:border-zinc-800">
+                  <div className="h-4 w-2/3 rounded bg-zinc-200 dark:bg-zinc-800" />
+                  <div className="mt-2 h-3 w-full rounded bg-zinc-200 dark:bg-zinc-800" />
+                  <div className="mt-2 h-3 w-1/3 rounded bg-zinc-200 dark:bg-zinc-800" />
+                </div>
+              ))}
+            </div>
+          )}
+          {!loading && loadError && (
+            <div role="alert" className="rounded-2xl border border-red-500/40 bg-red-500/10 p-4 text-center">
+              <p className="text-sm font-semibold">
+                {ar ? 'تعذّر تحميل الإشعارات.' : 'Could not load notifications.'}
+              </p>
+              <Button size="sm" className="mt-3 min-h-11" onClick={() => void load()}>
+                {ar ? 'إعادة محاولة' : 'Retry'}
+              </Button>
+            </div>
+          )}
+          {!loading && !loadError && items.length === 0 && (
             <p className="rounded-2xl border border-dashed border-zinc-300 p-4 text-center text-sm text-zinc-500 dark:border-zinc-700">
               {ar ? 'لا تنبيهات تحتاج انتباهك الآن. 🎉' : 'Nothing needs your attention right now. 🎉'}
             </p>
@@ -206,21 +290,21 @@ export function NotificationCenter({ initialUnread = 0 }: { initialUnread?: numb
                   {!item.readAt && <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-orange-500" aria-label={ar ? 'غير مقروء' : 'Unread'} />}
                 </div>
                 <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-300">{copy.reason}</p>
-                <p className="mt-1 text-[11px] text-zinc-400">
-                  {new Date(item.createdAt).toLocaleString(ar ? 'ar-EG' : 'en-US')}
+                <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+                  <time dateTime={item.createdAt}>{relativeTime(item.createdAt, language)}</time>
                 </p>
                 <div className="mt-2 flex items-center gap-2">
-                  <Button size="sm" nativeButton={false}
+                  <Button size="sm" className="min-h-11" nativeButton={false}
                     render={<Link href={item.actionPath} />}
-                    onClick={() => void actOnNotification(item.id)}>
+                    onClick={() => { setOpen(false); void actOnNotification(item.id); }}>
                     {copy.action}
                   </Button>
                   {!item.readAt && (
-                    <Button variant="ghost" size="sm" onClick={() => void onRead(item)}>
+                    <Button variant="ghost" size="sm" className="min-h-11" onClick={() => void onRead(item)}>
                       <Check className="me-1 h-3.5 w-3.5" />{ar ? 'مقروء' : 'Read'}
                     </Button>
                   )}
-                  <Button variant="ghost" size="sm" onClick={() => void onDismiss(item)}>
+                  <Button variant="ghost" size="sm" className="min-h-11" onClick={() => void onDismiss(item)}>
                     <X className="me-1 h-3.5 w-3.5" />{ar ? 'إغلاق' : 'Dismiss'}
                   </Button>
                 </div>
@@ -238,7 +322,7 @@ export function NotificationCenter({ initialUnread = 0 }: { initialUnread?: numb
               </p>
               {(metricsObj.byType ?? []).map((row) => (
                 <p key={row.type} className="mt-0.5 text-zinc-500">
-                  {row.type}: {row.created} · {ar ? 'فتح' : 'opened'} {row.opened} · {ar ? 'تصرف' : 'acted'} {row.acted}
+                  {notificationTypeLabel(row.type, language)}: {row.created} · {ar ? 'فتح' : 'opened'} {row.opened} · {ar ? 'تصرف' : 'acted'} {row.acted}
                 </p>
               ))}
             </div>

@@ -11,6 +11,9 @@ import { GrowthTracker } from '@/components/growth/growth-tracker';
 import { sanitizeUtm } from '@/lib/growth/demo-request';
 import { DEMO_LABEL, demoManagerQueue, demoRoiStats } from '@/lib/growth/demo-data';
 import { SITE_DESCRIPTION, SITE_TITLE } from '@/lib/growth/site';
+import { PricingSection } from '@/components/growth/pricing-section';
+import { loadPublicPricing } from '@/lib/server/billing';
+import { createAdminClient } from '@/lib/supabase/admin';
 
 export const dynamic = 'force-dynamic';
 
@@ -127,6 +130,9 @@ export default async function HomePage({
   if (home) redirect(home);
 
   const params = await searchParams;
+  // Published price only; draft numbers never reach visitors.
+  let publishedPlan = null;
+  try { publishedPlan = await loadPublicPricing(createAdminClient()); } catch { publishedPlan = null; }
   const utm = sanitizeUtm({
     utm_source: typeof params.utm_source === 'string' ? params.utm_source : undefined,
     utm_medium: typeof params.utm_medium === 'string' ? params.utm_medium : undefined,
@@ -261,26 +267,7 @@ export default async function HomePage({
         </div>
       </section>
 
-      {/* Pricing: no numbers until decided — convert to a demo request */}
-      <section
-        aria-labelledby="pricing-title"
-        className="mx-auto mt-16 max-w-3xl rounded-3xl border border-orange-200 bg-white p-6 text-center dark:border-zinc-700 dark:bg-zinc-900"
-      >
-        <h2 id="pricing-title" className="text-2xl font-extrabold">
-          الأسعار حسب حجم نشاطك
-        </h2>
-        <p className="mt-3 leading-7 text-zinc-700 dark:text-zinc-200">
-          مش هنعرض باقات جاهزة ما تناسبكش. اطلب عرضًا يناسب عدد فروعك وموظفينك، وهنوضح لك
-          التكلفة كاملة قبل أي التزام.
-        </p>
-        <a
-          href="#demo-request"
-          data-growth-cta
-          className="mt-5 inline-flex min-h-11 items-center rounded-xl bg-orange-700 px-6 py-3 text-base font-extrabold text-white hover:bg-orange-800 focus:outline-none focus:ring-2 focus:ring-orange-600 focus:ring-offset-2"
-        >
-          اطلب عرضًا يناسب عدد فروعك
-        </a>
-      </section>
+      <PricingSection plan={publishedPlan} />
 
       {/* Demo request form */}
       <section

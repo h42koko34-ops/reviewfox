@@ -16,6 +16,10 @@ export const NOTIFICATION_TYPES = [
   'goal_reached',
   'reply_approved_not_copied',
   'reply_google_rejected',
+  'billing_invoice_issued',
+  'billing_due_soon',
+  'billing_overdue',
+  'billing_pilot_ending',
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
@@ -209,6 +213,30 @@ export function notificationCopy(
         title: ar ? 'Google رفض ردًا منشورًا' : 'Google rejected a published reply',
         reason: ar ? 'راجع الرد وعدّله قبل إعادة المحاولة يدويًا.' : 'Review and edit the reply before retrying manually.',
         action: ar ? 'افتح الردود' : 'Open replies',
+      };
+    case 'billing_invoice_issued':
+      return {
+        title: ar ? 'صدرت فاتورة اشتراك جديدة' : 'A new subscription invoice was issued',
+        reason: ar ? 'راجع الفاتورة وفروعها المحسوبة في تبويب الفوترة.' : 'Review the invoice and its billed branches in the billing tab.',
+        action: ar ? 'افتح الفوترة' : 'Open billing',
+      };
+    case 'billing_due_soon':
+      return {
+        title: ar ? 'استحقاق فاتورة قريب' : 'An invoice is due soon',
+        reason: ar ? 'موعد استحقاق فاتورة اشتراكك خلال أيام؛ راجعها في تبويب الفوترة.' : 'Your subscription invoice is due within days; review it in the billing tab.',
+        action: ar ? 'افتح الفوترة' : 'Open billing',
+      };
+    case 'billing_overdue':
+      return {
+        title: ar ? 'فاتورة اشتراك متأخرة' : 'A subscription invoice is overdue',
+        reason: ar ? 'تجاوزت فاتورة موعد استحقاقها؛ تواصل معنا لتسجيل الدفع اليدوي.' : 'An invoice passed its due date; contact us to record manual payment.',
+        action: ar ? 'افتح الفوترة' : 'Open billing',
+      };
+    case 'billing_pilot_ending':
+      return {
+        title: ar ? 'فترة Pilot أو التجربة تقترب من الانتهاء' : 'Your Pilot or trial is ending soon',
+        reason: ar ? 'راجع حالة اشتراكك وقرر الخطوة التالية قبل انتهاء الفترة.' : 'Review your subscription and decide the next step before it ends.',
+        action: ar ? 'افتح الفوترة' : 'Open billing',
       };
     case 'goal_reached':
       return {

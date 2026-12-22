@@ -19,6 +19,7 @@ import { OnboardingPanel } from '@/components/dashboard/onboarding-panel';
 import { ReviewRepliesPanel } from '@/components/dashboard/review-replies-panel';
 import { ExpansionsPanel } from '@/components/dashboard/expansions-panel';
 import { HelpSupportPanel } from '@/components/dashboard/help-support-panel';
+import { BillingPanel } from '@/components/dashboard/billing-panel';
 import { getExpansionsData, confirmInvoiceImport, submitSupportRequest, requestCompanyExport, requestCompanyDeletion } from '@/app/dashboard/expansions-actions';
 import type { ReviewTopicInput } from '@/lib/expansions/review-topics';
 import { googleErrorMessage, type OnboardingState } from '@/lib/onboarding/types';
@@ -43,7 +44,7 @@ interface DashboardClientProps {
 export function DashboardClient({ company, employees, claims, claimCounts, queueItems, queueTotal, queueCounts, queueMetrics, roiDashboard, roiPreset, onboardingState }: DashboardClientProps) {
   const { t, dir } = useLanguage();
   const isAr = dir === 'rtl';
-  const [activeTab, setActiveTab] = useState<'queue' | 'replies' | 'employees' | 'claims' | 'expansions' | 'help'>((queueCounts?.actionable ?? queueTotal) > 0 ? 'queue' : 'employees');
+  const [activeTab, setActiveTab] = useState<'queue' | 'replies' | 'employees' | 'claims' | 'expansions' | 'billing' | 'help'>((queueCounts?.actionable ?? queueTotal) > 0 ? 'queue' : 'employees');
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -113,7 +114,7 @@ export function DashboardClient({ company, employees, claims, claimCounts, queue
 
       {/* شريط التبويبات الأفقي النظيف */}
       <div className="space-y-5">
-        <div className="inline-grid w-full sm:w-auto grid-cols-3 sm:grid-cols-6 gap-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 p-1.5 border border-zinc-200/70 dark:border-zinc-800">
+        <div className="inline-grid w-full sm:w-auto grid-cols-4 sm:grid-cols-7 gap-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 p-1.5 border border-zinc-200/70 dark:border-zinc-800">
           <button
             type="button"
             onClick={() => setActiveTab('queue')}
@@ -161,6 +162,9 @@ export function DashboardClient({ company, employees, claims, claimCounts, queue
           <button type="button" onClick={() => setActiveTab('expansions')} className={`rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition ${activeTab === 'expansions' ? 'bg-orange-500 text-white shadow-sm' : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800'}`}>
             {isAr ? 'التوسعات' : 'Expansions'}
           </button>
+          <button type="button" onClick={() => setActiveTab('billing')} className={`rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition ${activeTab === 'billing' ? 'bg-orange-500 text-white shadow-sm' : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800'}`}>
+            {isAr ? 'الفوترة' : 'Billing'}
+          </button>
           <button type="button" onClick={() => setActiveTab('help')} className={`rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition ${activeTab === 'help' ? 'bg-orange-500 text-white shadow-sm' : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800'}`}>
             {isAr ? 'المساعدة' : 'Help'}
           </button>
@@ -185,6 +189,7 @@ export function DashboardClient({ company, employees, claims, claimCounts, queue
             <ClaimsPanel company={company} initialClaims={claims} />
           )}
           {activeTab === 'expansions' && <ExpansionsTab isAr={isAr} />}
+          {activeTab === 'billing' && <BillingPanel isAr={isAr} />}
           {activeTab === 'help' && (
             <HelpSupportPanel context="dashboard" onSubmitSupport={async (input) => {
               const r = await submitSupportRequest({ category: input.category, context: input.context ?? 'dashboard', message: input.message });

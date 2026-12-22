@@ -8,6 +8,8 @@ import { loadGrowthPanel } from '@/lib/server/growth';
 import { GrowthPanel } from '@/components/super-admin/growth-panel';
 import { OpsHealthPanel } from '@/components/super-admin/ops-health-panel';
 import { getOpsHealth } from '@/app/dashboard/expansions-actions';
+import { BillingPanel } from '@/components/super-admin/billing-panel';
+import { loadBillingAdmin } from '@/lib/server/billing';
 
 const PAGE_SIZE = 1000;
 
@@ -75,6 +77,7 @@ export default async function SuperAdminPage({
   // Growth funnel + demo requests; null before the growth migration lands,
   // so this page never breaks on a missing table.
   const growth = await loadGrowthPanel(adminClient);
+  const billing = await loadBillingAdmin(adminClient);
 
   return (
     <div className="w-full min-h-screen flex flex-col">
@@ -110,6 +113,12 @@ export default async function SuperAdminPage({
               requests={growth.requests}
               companies={companies.map((c) => ({ id: c.id, name: c.name }))}
             />
+          </div>
+        ) : null}
+
+        {billing ? (
+          <div className="w-full">
+            <BillingPanel initial={billing} />
           </div>
         ) : null}
 

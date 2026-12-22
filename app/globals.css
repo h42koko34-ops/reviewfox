@@ -6,40 +6,25 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 240 10% 4%;
+    --background: 36 100% 98%;
+    --foreground: 240 10% 10%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 10%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 10%;
     --primary: 24.6 95% 53.1%;
     --primary-foreground: 60 9.1% 97.8%;
-    --secondary: 240 5% 96%;
-    --secondary-foreground: 240 6% 10%;
-    --muted: 240 5% 96%;
-    --muted-foreground: 240 4% 40%;
-    --accent: 240 5% 96%;
-    --accent-foreground: 240 6% 10%;
-    --destructive: 0 72% 51%;
+    --secondary: 240 5% 94%;
+    --secondary-foreground: 240 6% 14%;
+    --muted: 240 5% 94%;
+    --muted-foreground: 240 5% 36%;
+    --accent: 33 100% 94%;
+    --accent-foreground: 240 6% 14%;
+    --destructive: 0 72% 46%;
     --destructive-foreground: 0 0% 98%;
-    --border: 240 6% 90%;
-    --input: 240 6% 90%;
-    --ring: 24.6 95% 53.1%;
-    --radius: 1rem;
-  }
-
-  .dark {
-    --background: 240 10% 4%;
-    --foreground: 0 0% 98%;
-    --primary: 24.6 95% 53.1%;
-    --primary-foreground: 60 9.1% 97.8%;
-    --secondary: 240 4% 14%;
-    --secondary-foreground: 0 0% 98%;
-    --muted: 240 4% 14%;
-    --muted-foreground: 240 5% 68%;
-    --accent: 240 4% 16%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 72% 51%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 0 0% 100% / 0.12;
-    --input: 0 0% 100% / 0.14;
-    --ring: 24.6 95% 53.1%;
+    --border: 240 6% 86%;
+    --input: 240 6% 82%;
+    --ring: 24.6 95% 46%;
     --radius: 1rem;
 
     --fox-50: #FFF7ED;
@@ -53,11 +38,38 @@
     --fox-800: #9A3412;
     --fox-900: #7C2D12;
   }
+
+  .dark {
+    --background: 240 10% 4%;
+    --foreground: 0 0% 98%;
+    --card: 240 7% 10%;
+    --card-foreground: 0 0% 98%;
+    --popover: 240 7% 10%;
+    --popover-foreground: 0 0% 98%;
+    --primary: 24.6 95% 53.1%;
+    --primary-foreground: 60 9.1% 97.8%;
+    --secondary: 240 4% 14%;
+    --secondary-foreground: 0 0% 98%;
+    --muted: 240 4% 14%;
+    --muted-foreground: 240 5% 72%;
+    --accent: 240 4% 16%;
+    --accent-foreground: 0 0% 98%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 0 0% 100% / 0.12;
+    --input: 0 0% 100% / 0.14;
+    --ring: 24.6 95% 53.1%;
+    --radius: 1rem;
+  }
 }
 
 @theme inline {
   --color-background: hsl(var(--background));
   --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
   --color-primary: hsl(var(--primary));
   --color-primary-foreground: hsl(var(--primary-foreground));
   --color-secondary: hsl(var(--secondary));
@@ -93,43 +105,89 @@
 @layer base {
   html {
     font-family: var(--font-cairo);
+    color-scheme: light;
+  }
+
+  html.dark {
     color-scheme: dark;
   }
 
+  /* Light mode: warm paper background, dark readable text. */
   body {
     font-family: var(--font-cairo);
-    color: #f8fafc;
+    color: hsl(var(--foreground));
     overflow-x: hidden;
+    background-color: #fffaf3;
+    background-image:
+      radial-gradient(circle at 15% 10%, rgba(249, 115, 22, 0.14) 0%, transparent 45%),
+      radial-gradient(circle at 85% 20%, rgba(234, 88, 12, 0.10) 0%, transparent 45%),
+      linear-gradient(135deg, #fffaf3 0%, #fff3e4 55%, #fffaf3 100%);
+    background-attachment: fixed;
+  }
+
+  .dark body {
+    color: #f8fafc;
     background-color: #07090e;
     background-image:
       radial-gradient(circle at 15% 15%, rgba(249, 115, 22, 0.28) 0%, transparent 45%),
       radial-gradient(circle at 85% 25%, rgba(234, 88, 12, 0.22) 0%, transparent 45%),
       radial-gradient(circle at 50% 85%, rgba(251, 146, 60, 0.18) 0%, transparent 50%),
       linear-gradient(135deg, #07090e 0%, #11131c 50%, #090a0f 100%);
-    background-attachment: fixed;
+  }
+
+  /* Light surfaces: header, fields and tables stay opaque and readable.
+     These live in the base layer so component utilities can override them
+     (e.g. the intentionally dark login card). */
+  header {
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-bottom: 1px solid rgba(24, 24, 27, 0.10);
+  }
+
+  input,
+  textarea,
+  select {
+    background-color: #ffffff;
+    border: 1px solid hsl(var(--input));
+    color: hsl(var(--foreground));
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: hsl(var(--muted-foreground));
+  }
+
+  th {
+    color: #52525b;
+    font-weight: 700;
+  }
+
+  td {
+    color: #27272a;
   }
 }
 
 /* ==========================================================
-   تحويل تلقائي لجميع الكروت والخلفيات في التطبيق إلى زجاج فخم
-   ومنع أي خلفية بيضاء من إخفاء النصوص أو الأزرار
+   Dark-mode glass treatment. Scoped to .dark only so the
+   light theme keeps its own opaque, high-contrast surfaces.
    ========================================================== */
 
-/* إزالة أي خلفية رمادية أو بيضاء مصمتة من الـ Layouts الفرعية */
-div.bg-zinc-50,
-div.bg-slate-50,
-div.bg-gray-50,
-main.bg-zinc-50 {
+/* إزالة أي خلفية رمادية أو بيضاء مصمتة من الـ Layouts الفرعية في الداكن */
+.dark div.bg-zinc-50,
+.dark div.bg-slate-50,
+.dark div.bg-gray-50,
+.dark main.bg-zinc-50 {
   background-color: transparent !important;
 }
 
-/* تحويل الكروت البيضاء والداكنة إلى زجاج مصنفر مثل الفيديو الثاني */
-.bg-white,
-.bg-white\/60,
-.bg-white\/70,
-.bg-white\/80,
-.dark\:bg-zinc-900,
-.dark\:bg-zinc-900\/60 {
+/* تحويل الكروت البيضاء والداكنة إلى زجاج مصنفر في الداكن فقط */
+.dark .bg-white,
+.dark .bg-white\/60,
+.dark .bg-white\/70,
+.dark .bg-white\/80,
+.dark .dark\:bg-zinc-900,
+.dark .dark\:bg-zinc-900\/60 {
   background: linear-gradient(
     135deg,
     rgba(255, 255, 255, 0.10) 0%,
@@ -143,45 +201,46 @@ main.bg-zinc-50 {
     inset 0 1px 0 0 rgba(255, 255, 255, 0.18) !important;
 }
 
-/* ضبط النافبار العلوي ليكون زجاجياً وتظهر كل أزراره بوضوح */
-header {
+/* ضبط النافبار العلوي ليكون زجاجياً في الداكن */
+.dark header {
   background: rgba(12, 14, 22, 0.65) !important;
   backdrop-filter: blur(24px) !important;
   -webkit-backdrop-filter: blur(24px) !important;
   border-bottom: 1px solid rgba(255, 255, 255, 0.12) !important;
 }
 
-/* ضمان وضوح كافة النصوص والأزرار التي اختفت في الوضع الفاتح */
-.text-zinc-900,
-.text-zinc-800,
-.text-slate-900 {
+/* ضمان وضوح النصوص في الداكن */
+.dark .text-zinc-900,
+.dark .text-zinc-800,
+.dark .text-slate-900 {
   color: #ffffff !important;
 }
 
-.text-zinc-700,
-.text-zinc-600,
-.text-zinc-500 {
+.dark .text-zinc-700,
+.dark .text-zinc-600,
+.dark .text-zinc-500 {
   color: #cbd5e1 !important;
 }
 
-/* تحسين شكل حقول الإدخال والأزرار الزجاجية والجداول */
-input,
-textarea,
-select {
+/* حقول الإدخال والجداول في الداكن */
+.dark input,
+.dark textarea,
+.dark select {
   background-color: rgba(10, 12, 18, 0.65) !important;
   border: 1px solid rgba(255, 255, 255, 0.16) !important;
   color: #ffffff !important;
 }
 
-th {
+.dark th {
   color: #94a3b8 !important;
   font-weight: 700 !important;
 }
 
-td {
+.dark td {
   color: #f1f5f9 !important;
 }
-/* Accessibility (item 9): visible keyboard focus everywhere, and a minimum
+
+/* Accessibility: visible keyboard focus everywhere, and a minimum
    44px touch target utility for interactive elements. Focus styling only
    appears for keyboard/assistive navigation (:focus-visible), so pointer
    visuals are unchanged. prefers-reduced-motion is handled below. */

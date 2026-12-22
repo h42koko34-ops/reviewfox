@@ -15,6 +15,9 @@ export async function ensureAlertsGenerated(
     await adminClient.rpc('generate_reply_notifications', {
       p_company_id: companyId,
     });
+    await adminClient.rpc('generate_billing_notifications', {
+      p_company_id: companyId,
+    });
   } catch {
     // Alerts must never break a page load; the center retries on open.
   }

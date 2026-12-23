@@ -20,6 +20,7 @@ import { ReviewRepliesPanel } from '@/components/dashboard/review-replies-panel'
 import { ExpansionsPanel } from '@/components/dashboard/expansions-panel';
 import { HelpSupportPanel } from '@/components/dashboard/help-support-panel';
 import { BillingPanel } from '@/components/dashboard/billing-panel';
+import { usePlayMode } from '@/components/android/use-play-mode';
 import { getExpansionsData, confirmInvoiceImport, submitSupportRequest, requestCompanyExport, requestCompanyDeletion } from '@/app/dashboard/expansions-actions';
 import type { ReviewTopicInput } from '@/lib/expansions/review-topics';
 import { googleErrorMessage, type OnboardingState } from '@/lib/onboarding/types';
@@ -43,6 +44,7 @@ interface DashboardClientProps {
 
 export function DashboardClient({ company, employees, claims, claimCounts, queueItems, queueTotal, queueCounts, queueMetrics, roiDashboard, roiPreset, onboardingState }: DashboardClientProps) {
   const { t, dir } = useLanguage();
+  const playMode = usePlayMode();
   const isAr = dir === 'rtl';
   const [activeTab, setActiveTab] = useState<'queue' | 'replies' | 'employees' | 'claims' | 'expansions' | 'billing' | 'help'>((queueCounts?.actionable ?? queueTotal) > 0 ? 'queue' : 'employees');
 
@@ -162,9 +164,11 @@ export function DashboardClient({ company, employees, claims, claimCounts, queue
           <button type="button" onClick={() => setActiveTab('expansions')} className={`rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition ${activeTab === 'expansions' ? 'bg-orange-500 text-white shadow-sm' : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800'}`}>
             {isAr ? 'التوسعات' : 'Expansions'}
           </button>
-          <button type="button" onClick={() => setActiveTab('billing')} className={`rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition ${activeTab === 'billing' ? 'bg-orange-500 text-white shadow-sm' : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800'}`}>
-            {isAr ? 'الفوترة' : 'Billing'}
-          </button>
+          {!playMode && (
+            <button type="button" onClick={() => setActiveTab('billing')} className={`rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition ${activeTab === 'billing' ? 'bg-orange-500 text-white shadow-sm' : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800'}`}>
+              {isAr ? 'الفوترة' : 'Billing'}
+            </button>
+          )}
           <button type="button" onClick={() => setActiveTab('help')} className={`rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition ${activeTab === 'help' ? 'bg-orange-500 text-white shadow-sm' : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800'}`}>
             {isAr ? 'المساعدة' : 'Help'}
           </button>
@@ -189,7 +193,7 @@ export function DashboardClient({ company, employees, claims, claimCounts, queue
             <ClaimsPanel company={company} initialClaims={claims} />
           )}
           {activeTab === 'expansions' && <ExpansionsTab isAr={isAr} />}
-          {activeTab === 'billing' && <BillingPanel isAr={isAr} />}
+          {activeTab === 'billing' && !playMode && <BillingPanel isAr={isAr} />}
           {activeTab === 'help' && (
             <HelpSupportPanel context="dashboard" onSubmitSupport={async (input) => {
               const r = await submitSupportRequest({ category: input.category, context: input.context ?? 'dashboard', message: input.message });

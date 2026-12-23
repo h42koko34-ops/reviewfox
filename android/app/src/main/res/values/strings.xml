@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ReviewFox</string>
+    <string name="title_activity_main">ReviewFox</string>
+    <string name="package_name">com.reviewfox.app</string>
+    <string name="custom_url_scheme">com.reviewfox.app</string>
+</resources>

@@ -25,7 +25,7 @@ export function appUrl(env: Record<string, string | undefined> = process.env): s
 }
 
 /** The only paths search engines may index. Everything else stays private. */
-export const PUBLIC_PATHS = ['/', '/demo', '/privacy', '/terms', '/support'] as const;
+export const PUBLIC_PATHS = ['/', '/demo', '/privacy', '/terms', '/support', '/delete-account'] as const;
 
 /** Private areas explicitly disallowed in robots.txt. */
 export const PRIVATE_PATHS = [

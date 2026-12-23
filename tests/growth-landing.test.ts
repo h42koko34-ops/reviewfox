@@ -99,7 +99,7 @@ test('demo data is labelled illustrative and carries no real-looking fields', ()
 });
 
 test('SEO constants: public paths only, private areas disallowed', () => {
-  assert.deepEqual([...PUBLIC_PATHS], ['/', '/demo', '/privacy', '/terms', '/support']);
+  assert.deepEqual([...PUBLIC_PATHS], ['/', '/demo', '/privacy', '/terms', '/support', '/delete-account']);
   for (const priv of ['/dashboard', '/employee', '/super-admin', '/login', '/invite', '/api']) {
     assert.ok((PRIVATE_PATHS as readonly string[]).includes(priv), priv);
     assert.ok(!(PUBLIC_PATHS as readonly string[]).includes(priv), priv);

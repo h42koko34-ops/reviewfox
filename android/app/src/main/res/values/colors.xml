@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="colorPrimary">#F97316</color>
+    <color name="colorPrimaryDark">#07090E</color>
+    <color name="colorAccent">#F97316</color>
+    <color name="reviewfox_background">#07090E</color>
+</resources>

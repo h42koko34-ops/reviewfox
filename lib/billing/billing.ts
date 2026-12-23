@@ -27,6 +27,19 @@ export interface BillingPlanConfig {
   additionalBranchDiscountPct: number;
   /** Discount % for annual billing vs 12 monthly payments (0..90). */
   annualDiscountPct: number;
+  /**
+   * Explicit monthly price for branches 2-9, minor units. When set it
+   * wins over additionalBranchDiscountPct so approved tier prices are
+   * exact, never approximated by a percentage.
+   */
+  additionalBranchPriceMinor: number | null;
+  /** Explicit monthly price from the 10th branch on, minor units. */
+  volumeBranchPriceMinor: number | null;
+  /**
+   * Annual billing as months paid for a 12-month year (e.g. 10 = pay
+   * 10 months, get a year). When set it wins over annualDiscountPct.
+   */
+  annualMonthsPaid: number | null;
   pilotDays: number;
   graceDays: number;
 }
@@ -56,11 +69,34 @@ export function validatePlanConfig(input: unknown):
   const branchPriceMinor = intIn(o.branchPriceMinor, 1, 100_000_000);
   const additionalBranchDiscountPct = intIn(o.additionalBranchDiscountPct, 0, 90);
   const annualDiscountPct = intIn(o.annualDiscountPct, 0, 90);
+  const additionalBranchPriceMinor = o.additionalBranchPriceMinor == null
+    ? null : intIn(o.additionalBranchPriceMinor, 1, 100_000_000);
+  const volumeBranchPriceMinor = o.volumeBranchPriceMinor == null
+    ? null : intIn(o.volumeBranchPriceMinor, 1, 100_000_000);
+  const annualMonthsPaid = o.annualMonthsPaid == null
+    ? null : intIn(o.annualMonthsPaid, 1, 12);
   const pilotDays = intIn(o.pilotDays, 1, 180);
   const graceDays = intIn(o.graceDays, 0, 60);
   if (branchPriceMinor === null) return { ok: false, error: 'INVALID_BRANCH_PRICE' };
   if (additionalBranchDiscountPct === null) return { ok: false, error: 'INVALID_ADDITIONAL_DISCOUNT' };
   if (annualDiscountPct === null) return { ok: false, error: 'INVALID_ANNUAL_DISCOUNT' };
+  if (o.additionalBranchPriceMinor != null && additionalBranchPriceMinor === null) {
+    return { ok: false, error: 'INVALID_ADDITIONAL_BRANCH_PRICE' };
+  }
+  if (o.volumeBranchPriceMinor != null && volumeBranchPriceMinor === null) {
+    return { ok: false, error: 'INVALID_VOLUME_BRANCH_PRICE' };
+  }
+  if (additionalBranchPriceMinor !== null && branchPriceMinor !== null
+    && additionalBranchPriceMinor > branchPriceMinor) {
+    return { ok: false, error: 'INVALID_ADDITIONAL_BRANCH_PRICE' };
+  }
+  if (volumeBranchPriceMinor !== null
+    && volumeBranchPriceMinor > (additionalBranchPriceMinor ?? branchPriceMinor ?? 0)) {
+    return { ok: false, error: 'INVALID_VOLUME_BRANCH_PRICE' };
+  }
+  if (o.annualMonthsPaid != null && annualMonthsPaid === null) {
+    return { ok: false, error: 'INVALID_ANNUAL_MONTHS_PAID' };
+  }
   if (pilotDays === null) return { ok: false, error: 'INVALID_PILOT_DAYS' };
   if (graceDays === null) return { ok: false, error: 'INVALID_GRACE_DAYS' };
   return {
@@ -70,6 +106,9 @@ export function validatePlanConfig(input: unknown):
       branchPriceMinor,
       additionalBranchDiscountPct,
       annualDiscountPct,
+      additionalBranchPriceMinor,
+      volumeBranchPriceMinor,
+      annualMonthsPaid,
       pilotDays,
       graceDays,
     },
@@ -105,15 +144,14 @@ export function quoteBranches(
   const count = Math.max(0, Math.min(500, Math.trunc(branches) || 0));
   const lines: BranchLine[] = [];
   for (let i = 1; i <= count; i += 1) {
-    const monthlyMinor = i === 1
-      ? plan.branchPriceMinor
-      : roundMinor(plan.branchPriceMinor * (1 - plan.additionalBranchDiscountPct / 100));
-    lines.push({ position: i, monthlyMinor });
+    lines.push({ position: i, monthlyMinor: branchMonthlySnapshot(plan, i) });
   }
   const monthlySubtotalMinor = lines.reduce((s, l) => s + l.monthlyMinor, 0);
   const gross = cycle === 'annual' ? monthlySubtotalMinor * 12 : monthlySubtotalMinor;
   const totalMinor = cycle === 'annual'
-    ? roundMinor(gross * (1 - plan.annualDiscountPct / 100))
+    ? (plan.annualMonthsPaid != null
+      ? monthlySubtotalMinor * plan.annualMonthsPaid
+      : roundMinor(gross * (1 - plan.annualDiscountPct / 100)))
     : gross;
   return {
     branches: count,
@@ -150,9 +188,22 @@ export function prorateBranchChange(input: {
 
 /** Monthly price snapshot for the branch at a 1-based position. */
 export function branchMonthlySnapshot(plan: BillingPlanConfig, position: number): number {
-  return position <= 1
-    ? plan.branchPriceMinor
-    : roundMinor(plan.branchPriceMinor * (1 - plan.additionalBranchDiscountPct / 100));
+  if (position <= 1) return plan.branchPriceMinor;
+  if (position >= 10 && plan.volumeBranchPriceMinor != null) {
+    return plan.volumeBranchPriceMinor;
+  }
+  if (plan.additionalBranchPriceMinor != null) return plan.additionalBranchPriceMinor;
+  return roundMinor(plan.branchPriceMinor * (1 - plan.additionalBranchDiscountPct / 100));
+}
+
+/** Amount due for one branch line in the chosen cycle. */
+export function branchCycleAmount(
+  plan: BillingPlanConfig, monthlyMinor: number, cycle: BillingCycle,
+): number {
+  if (cycle !== 'annual') return monthlyMinor;
+  return plan.annualMonthsPaid != null
+    ? monthlyMinor * plan.annualMonthsPaid
+    : roundMinor(monthlyMinor * 12 * (1 - plan.annualDiscountPct / 100));
 }
 
 /**
@@ -222,9 +273,7 @@ export function buildInvoiceDraft(input: {
   const quote = quoteBranches(input.plan, input.branchNames.length, input.cycle);
   const lines = input.branchNames.map((name, i) => ({
     label: name,
-    amountMinor: input.cycle === 'annual'
-      ? roundMinor(quote.lines[i].monthlyMinor * 12 * (1 - input.plan.annualDiscountPct / 100))
-      : quote.lines[i].monthlyMinor,
+    amountMinor: branchCycleAmount(input.plan, quote.lines[i].monthlyMinor, input.cycle),
   }));
   for (const p of input.prorations ?? []) lines.push({ ...p });
   const subtotalMinor = lines.reduce((s, l) => s + l.amountMinor, 0);

@@ -24,18 +24,25 @@ employees never counted per head. Items 1–10 and 12; payment gateway
 - Notifications are in-app only (invoice issued / due soon / overdue /
   Pilot ending) through the existing dedupe/mute/quiet-hours engine.
 
+## Exact tiers and annual months-paid (2026-12-23)
+
+Approved tier prices (first branch / branches 2-9 / from the 10th) and
+"pay 10 months, get a year" cannot be expressed exactly with integer
+discount percentages, so plans carry explicit
+`additional_branch_price_minor`, `volume_branch_price_minor` and
+`annual_months_paid` (migration `20261223000000_pricing_tiers.sql`).
+Explicit tiers win over the legacy percentage columns, which stay for
+rollback. Approved numbers still live only in a draft plan row, never
+in code, and publish only on Omar's explicit approval. Pilot terms
+(first branch, `pilot_days`, free against a real Google connection and
+written feedback) show on the public section once a plan is published.
+
 ## Production step (separate approval, not done here)
 
 1. Fresh encrypted logical backup and verify it.
-2. Apply `20261222000000_pricing_billing_branch.sql` once on Production.
-3. Verify tables/RLS/grants/counts and that existing companies are
-   `legacy_free` with access unchanged.
+2. Apply `20261223000000_pricing_tiers.sql` once on Production.
+3. Verify the new columns, counts, zero published plans, and that the
+   existing company stays `legacy_free` with access unchanged.
 4. Merge, deploy, smoke test landing/login/demo, check runtime errors.
-5. Omar sets the branch price + discounts as a draft, reviews, and only
-   then publishes. Set the current company's currency explicitly.
-
-## What Omar must decide before prices go public
-
-- Monthly price per branch (X) and currency.
-- Additional-branch discount % and annual discount %.
-- Pilot length/terms for the first branch.
+5. Save the approved prices as a draft plan, show Omar the exact
+   summary, and publish only on his separate explicit approval.

@@ -22,8 +22,22 @@ const plan: BillingPlanConfig = {
   branchPriceMinor: 100_00,
   additionalBranchDiscountPct: 20,
   annualDiscountPct: 10,
+  additionalBranchPriceMinor: null,
+  volumeBranchPriceMinor: null,
+  annualMonthsPaid: null,
   pilotDays: 30,
   graceDays: 7,
+};
+
+// Explicit tiers (test values only): first 100, 2-9 at 60, 10+ at 40,
+// annual = pay 10 months for a year. Percentages must not approximate.
+const tiered: BillingPlanConfig = {
+  ...plan,
+  additionalBranchDiscountPct: 0,
+  annualDiscountPct: 0,
+  additionalBranchPriceMinor: 60_00,
+  volumeBranchPriceMinor: 40_00,
+  annualMonthsPaid: 10,
 };
 
 test('plan validation rejects missing/invalid price and currency', () => {
@@ -133,4 +147,51 @@ test('currencies never mix; unset currency shows no number', () => {
 test('period end monthly and annual', () => {
   assert.equal(periodEnd('2026-12-22T00:00:00Z', 'monthly'), '2027-01-22T00:00:00.000Z');
   assert.equal(periodEnd('2026-12-22T00:00:00Z', 'annual'), '2027-12-22T00:00:00.000Z');
+});
+
+test('tiers: explicit 1 / 2-9 / 10+ prices are exact, never approximated', () => {
+  assert.equal(quoteBranches(tiered, 1, 'monthly').totalMinor, 100_00);
+  assert.equal(quoteBranches(tiered, 5, 'monthly').totalMinor, 100_00 + 4 * 60_00);
+  assert.equal(quoteBranches(tiered, 9, 'monthly').totalMinor, 100_00 + 8 * 60_00);
+  assert.equal(quoteBranches(tiered, 10, 'monthly').totalMinor, 100_00 + 8 * 60_00 + 40_00);
+  assert.equal(quoteBranches(tiered, 20, 'monthly').totalMinor, 100_00 + 8 * 60_00 + 11 * 40_00);
+  assert.deepEqual(
+    quoteBranches(tiered, 11, 'monthly').lines.map((l) => l.monthlyMinor),
+    [100_00, 60_00, 60_00, 60_00, 60_00, 60_00, 60_00, 60_00, 60_00, 40_00, 40_00],
+  );
+  assert.equal(branchMonthlySnapshot(tiered, 1), 100_00);
+  assert.equal(branchMonthlySnapshot(tiered, 9), 60_00);
+  assert.equal(branchMonthlySnapshot(tiered, 10), 40_00);
+});
+
+test('tiers: annual is exactly months-paid times monthly, invoice matches', () => {
+  const annual = quoteBranches(tiered, 10, 'annual');
+  assert.equal(annual.monthlySubtotalMinor, 620_00);
+  assert.equal(annual.totalMinor, 620_00 * 10);
+  assert.equal(annual.discountMinor, 620_00 * 2);
+  const invoice = buildInvoiceDraft({
+    plan: tiered,
+    branchNames: Array.from({ length: 10 }, (_, i) => `فرع ${i + 1}`),
+    cycle: 'annual',
+    status: 'active',
+  });
+  assert.equal(invoice.totalMinor, annual.totalMinor);
+  assert.equal(invoice.lines[0].amountMinor, 100_00 * 10);
+  assert.equal(invoice.lines[9].amountMinor, 40_00 * 10);
+});
+
+test('tiers: validation rejects inverted tiers and bad months-paid', () => {
+  assert.equal(validatePlanConfig(tiered).ok, true);
+  assert.equal(validatePlanConfig({ ...tiered, additionalBranchPriceMinor: 101_00 }).ok, false);
+  assert.equal(validatePlanConfig({ ...tiered, volumeBranchPriceMinor: 61_00 }).ok, false);
+  assert.equal(validatePlanConfig({ ...tiered, annualMonthsPaid: 13 }).ok, false);
+  assert.equal(validatePlanConfig({ ...tiered, annualMonthsPaid: 0 }).ok, false);
+  // Proration uses the tier snapshot of the branch being added.
+  assert.equal(prorateBranchChange({
+    monthlyMinor: branchMonthlySnapshot(tiered, 10),
+    periodStart: '2026-12-01T00:00:00Z',
+    periodEnd: '2027-01-01T00:00:00Z',
+    changeAt: '2026-12-16T12:00:00Z',
+    direction: 'add',
+  }), 20_00);
 });

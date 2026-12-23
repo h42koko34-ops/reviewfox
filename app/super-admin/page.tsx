@@ -10,6 +10,7 @@ import { OpsHealthPanel } from '@/components/super-admin/ops-health-panel';
 import { getOpsHealth } from '@/app/dashboard/expansions-actions';
 import { BillingPanel } from '@/components/super-admin/billing-panel';
 import { loadBillingAdmin } from '@/lib/server/billing';
+import { isPlayRequest } from '@/lib/server/play-mode';
 
 const PAGE_SIZE = 1000;
 
@@ -77,7 +78,8 @@ export default async function SuperAdminPage({
   // Growth funnel + demo requests; null before the growth migration lands,
   // so this page never breaks on a missing table.
   const growth = await loadGrowthPanel(adminClient);
-  const billing = await loadBillingAdmin(adminClient);
+  const playMode = await isPlayRequest(params);
+  const billing = playMode ? null : await loadBillingAdmin(adminClient);
 
   return (
     <div className="w-full min-h-screen flex flex-col">
@@ -106,7 +108,7 @@ export default async function SuperAdminPage({
         </div>
 
         {/* قمع النمو وطلبات العرض */}
-        {growth ? (
+        {growth && !playMode ? (
           <div className="w-full">
             <GrowthPanel
               funnel={growth.funnel}

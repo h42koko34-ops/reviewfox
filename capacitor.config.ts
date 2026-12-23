@@ -1,26 +1,46 @@
 // File: capacitor.config.ts
 import type { CapacitorConfig } from '@capacitor/cli';
 
+// Google Play Android shell (items 1-2 of the Play plan). The Next.js app
+// cannot be fully static-exported (Server Actions + cookie session), so the
+// shell loads the hosted app over HTTPS, starts at login (never the sales
+// page), and adds native camera/push/deep-links/offline. The appended
+// user-agent marker lets the server hide commerce in Play context.
+// REVIEWFOX_ANDROID_SERVER_URL overrides the origin for staging builds;
+// production builds must use the final owned domain once Omar approves it.
+const serverUrl =
+  process.env.REVIEWFOX_ANDROID_SERVER_URL?.trim() ||
+  'https://reviewfox.vercel.app/login?platform=android-play';
+
 const config: CapacitorConfig = {
   appId: 'com.reviewfox.app',
   appName: 'ReviewFox',
-  webDir: 'public',
-  // STATUS: website/PWA wrapper only. There are no generated android/ or
-  // ios/ native projects in this repo and none should be generated without
-  // an explicit store-release decision. If that decision is made, this
-  // config wraps the LIVE hosted site in a WebView shell (the Next.js SSR
-  // app cannot be fully static-exported); app-store review rules for
-  // wrapper apps and native push/biometrics would need separate work.
+  webDir: 'android-shell',
+  appendUserAgent: 'ReviewFoxAndroid/1.0',
   server: {
-    url: process.env.NEXT_PUBLIC_APP_URL || 'https://app.reviewfox.com',
+    url: serverUrl,
     cleartext: false,
     androidScheme: 'https',
-  },
-  ios: {
-    contentInset: 'automatic',
+    errorPath: 'offline.html',
+    allowNavigation: [],
   },
   android: {
     allowMixedContent: false,
+    captureInput: true,
+    webContentsDebuggingEnabled: false,
+  },
+  plugins: {
+    SplashScreen: {
+      launchShowDuration: 1200,
+      launchAutoHide: false,
+      backgroundColor: '#07090e',
+      androidSplashResourceName: 'splash',
+      androidScaleType: 'CENTER_CROP',
+      showSpinner: false,
+    },
+    PushNotifications: {
+      presentationOptions: ['badge', 'sound', 'alert', 'list'],
+    },
   },
 };
 

@@ -1,5 +1,6 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { dispatchCompanyPush } from '@/lib/server/push';
 
 /** Generate due alerts (RPC throttles to 5 minutes) — best effort. */
 export async function ensureAlertsGenerated(
@@ -18,6 +19,9 @@ export async function ensureAlertsGenerated(
     await adminClient.rpc('generate_billing_notifications', {
       p_company_id: companyId,
     });
+    // Android push for the fresh in-app notifications (no-op without FCM
+    // env; billing notifications are never pushed to Play devices).
+    await dispatchCompanyPush(adminClient, companyId);
   } catch {
     // Alerts must never break a page load; the center retries on open.
   }

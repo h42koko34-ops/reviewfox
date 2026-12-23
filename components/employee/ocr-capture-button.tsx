@@ -5,6 +5,8 @@ import { toast } from 'sonner';
 import { Camera, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/lib/i18n/language-context';
+import { Capacitor } from '@capacitor/core';
+import { Camera as NativeCamera } from '@capacitor/camera';
 import type { OcrData } from '@/lib/employee/claim-flow';
 
 interface Props {
@@ -46,8 +48,7 @@ export function OcrCaptureButton({ onExtracted, onManual, onStarted }: Props) {
   const [processing, setProcessing] = useState(false);
   const [slow, setSlow] = useState(false);
 
-  async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]; if (!file) return;
+  async function processFile(file: File) {
     if (file.size > 8 * 1024 * 1024) { toast.error(isAr ? 'حجم الصورة كبير جدًا (الحد 8 ميجابايت)' : 'Image is too large (8 MB max)'); return; }
     const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
     const ok = (head[0] === 0x89 && head[1] === 0x50) || (head[0] === 0xff && head[1] === 0xd8) || (head[0] === 0x52 && head[8] === 0x57);
@@ -73,13 +74,52 @@ export function OcrCaptureButton({ onExtracted, onManual, onStarted }: Props) {
     }
   }
 
+  async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (file) await processFile(file);
+  }
+
+  async function nativePhoto(source: 'camera' | 'gallery') {
+    try {
+      const permission = await NativeCamera.requestPermissions({
+        permissions: source === 'camera' ? ['camera'] : ['photos'],
+      });
+      const state = source === 'camera' ? permission.camera : permission.photos;
+      if (state !== 'granted' && state !== 'limited') {
+        toast.error(isAr ? 'إذن الكاميرا أو الصور مرفوض — أكمل يدويًا أو فعّل الإذن من إعدادات Android.' : 'Camera/photos permission denied — continue manually or enable it in Android settings.');
+        onManual?.();
+        return;
+      }
+      const result = source === 'camera'
+        ? await NativeCamera.takePhoto({ quality: 72, targetWidth: 1280, targetHeight: 1280, correctOrientation: true, saveToGallery: false })
+        : (await NativeCamera.chooseFromGallery({ quality: 72, targetWidth: 1280, targetHeight: 1280, correctOrientation: true })).results[0];
+      const webPath = result?.webPath;
+      if (!webPath) throw new Error('no-photo');
+      const blob = await (await fetch(webPath)).blob();
+      await processFile(new File([blob], 'invoice.jpg', { type: blob.type || 'image/jpeg' }));
+    } catch {
+      // Cancel is not an error worth a toast; manual entry stays available.
+      onManual?.();
+    }
+  }
+
+  const native = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+
   return (
     <div className="space-y-2">
       <input ref={inputRef} type="file" accept="image/png,image/jpeg,image/webp" aria-label={isAr ? 'تصوير الفاتورة' : 'Photograph invoice'} capture="environment" className="hidden" onChange={handleFileChange} />
-      <Button type="button" disabled={processing} onClick={() => inputRef.current?.click()} className="min-h-14 w-full gap-2 bg-orange-500 text-base font-extrabold text-white hover:bg-orange-600">
+      <Button type="button" disabled={processing} onClick={() => (native ? void nativePhoto('camera') : inputRef.current?.click())} className="min-h-14 w-full gap-2 bg-orange-500 text-base font-extrabold text-white hover:bg-orange-600">
         {processing ? <Loader2 className="h-5 w-5 animate-spin" /> : <Camera className="h-5 w-5" />}
         {processing ? (isAr ? 'بنقرأ الفاتورة…' : 'Reading invoice…') : (isAr ? 'صوّر الفاتورة' : 'Photograph invoice')}
       </Button>
+      <button
+        type="button"
+        disabled={processing}
+        onClick={() => (native ? void nativePhoto('gallery') : inputRef.current?.click())}
+        className="min-h-11 w-full text-sm font-bold text-orange-600 underline disabled:opacity-60"
+      >
+        {isAr ? 'أو اختر صورة فاتورة من المعرض' : 'Or choose an invoice photo from gallery'}
+      </button>
       {processing && slow && (
         <button type="button" className="w-full text-sm font-bold text-orange-600 underline" onClick={() => abortRef.current?.abort()}>
           {isAr ? 'القراءة بطيئة — أكمل يدويًا' : 'Reading is slow — continue manually'}

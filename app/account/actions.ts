@@ -240,6 +240,8 @@ export async function deleteMyAccountAction(
     if (archiveErr) {
       return { success: false, error: safeError(archiveErr, 'تعذر حذف الحساب، لم يتم حذف أي بيانات.') };
     }
+    // Device push tokens die with the account (FK cascade also covers it).
+    await adminClient.from('device_push_tokens').delete().eq('profile_id', user.id);
     // Detach audit references so the profile delete is not blocked by FKs
     // (best effort: column may not exist before the migration).
     await adminClient.from('pre_claims').update({ decided_by: null }).eq('decided_by', user.id);

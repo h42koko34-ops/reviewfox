@@ -26,8 +26,8 @@ export function BillingPanel({ initial }: { initial: BillingAdminData }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const [form, setForm] = useState({
-    currencyCode: 'EGP', branchPrice: '', additionalDiscount: '0',
-    annualDiscount: '0', pilotDays: '30', graceDays: '7',
+    currencyCode: 'EGP', branchPrice: '', additionalPrice: '',
+    volumePrice: '', annualMonthsPaid: '12', pilotDays: '30', graceDays: '7',
   });
 
   const refresh = async () => {
@@ -58,12 +58,13 @@ export function BillingPanel({ initial }: { initial: BillingAdminData }) {
       {notice && <p className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm font-bold text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100">{notice}</p>}
 
       <h3 className="mt-6 text-lg font-extrabold">خطة سعر جديدة (مسودة)</h3>
-      <div className="mt-3 grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="mt-3 grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
         {([
           ['currencyCode', 'العملة (EGP)'],
-          ['branchPrice', 'سعر الفرع شهريًا'],
-          ['additionalDiscount', 'خصم فرع إضافي ٪'],
-          ['annualDiscount', 'خصم سنوي ٪'],
+          ['branchPrice', 'سعر الفرع الأول شهريًا'],
+          ['additionalPrice', 'سعر الفرع 2–9 شهريًا'],
+          ['volumePrice', 'سعر الفرع من العاشر شهريًا'],
+          ['annualMonthsPaid', 'السنوي: شهور مدفوعة من 12'],
           ['pilotDays', 'أيام Pilot'],
           ['graceDays', 'أيام سماح'],
         ] as const).map(([key, label]) => (
@@ -84,8 +85,13 @@ export function BillingPanel({ initial }: { initial: BillingAdminData }) {
         onClick={() => run(() => saveBillingPlanDraft({
           currencyCode: form.currencyCode.trim().toUpperCase(),
           branchPriceMinor: Math.round(Number(form.branchPrice) * 100),
-          additionalBranchDiscountPct: Number(form.additionalDiscount),
-          annualDiscountPct: Number(form.annualDiscount),
+          additionalBranchDiscountPct: 0,
+          annualDiscountPct: 0,
+          additionalBranchPriceMinor: form.additionalPrice
+            ? Math.round(Number(form.additionalPrice) * 100) : null,
+          volumeBranchPriceMinor: form.volumePrice
+            ? Math.round(Number(form.volumePrice) * 100) : null,
+          annualMonthsPaid: Number(form.annualMonthsPaid),
           pilotDays: Number(form.pilotDays),
           graceDays: Number(form.graceDays),
         }), 'اتحفظت المسودة؛ لم يظهر أي رقم للزوار.')}
@@ -98,8 +104,17 @@ export function BillingPanel({ initial }: { initial: BillingAdminData }) {
           {data.plans.map((plan) => (
             <li key={plan.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-200 px-4 py-3 text-sm dark:border-zinc-700">
               <span className="font-bold">
-                {formatMoney(plan.branchPriceMinor, plan.currencyCode)} / فرع شهريًا
-                {' — '}إضافي −{plan.additionalBranchDiscountPct}٪، سنوي −{plan.annualDiscountPct}٪
+                الفرع الأول {formatMoney(plan.branchPriceMinor, plan.currencyCode)}
+                {plan.additionalBranchPriceMinor != null
+                  ? `، 2–9 ${formatMoney(plan.additionalBranchPriceMinor, plan.currencyCode)}`
+                  : `، إضافي −${plan.additionalBranchDiscountPct}٪`}
+                {plan.volumeBranchPriceMinor != null
+                  ? `، من العاشر ${formatMoney(plan.volumeBranchPriceMinor, plan.currencyCode)}`
+                  : ''}
+                {plan.annualMonthsPaid != null
+                  ? `، سنوي ${plan.annualMonthsPaid} شهور`
+                  : `، سنوي −${plan.annualDiscountPct}٪`}
+                {`، Pilot ${plan.pilotDays} يوم`}
                 {' — '}{plan.status === 'published' ? 'منشورة' : plan.status === 'draft' ? 'مسودة' : 'مؤرشفة'}
               </span>
               {plan.status === 'draft' && (

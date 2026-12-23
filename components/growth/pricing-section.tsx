@@ -55,7 +55,9 @@ export function PricingSection({ plan }: { plan: BillingPlanConfig | null }) {
                 onClick={() => setAnnual(true)}
                 className={`min-h-11 rounded-lg px-4 text-sm font-extrabold ${annual ? 'bg-orange-700 text-white' : 'border border-orange-700 text-orange-800 dark:text-orange-300'}`}
               >
-                سنوي{plan.annualDiscountPct > 0 ? ` (خصم ${plan.annualDiscountPct}٪)` : ''}
+                سنوي{plan.annualMonthsPaid != null && plan.annualMonthsPaid < 12
+                  ? ` (ادفع ${plan.annualMonthsPaid} شهور وخد سنة)`
+                  : plan.annualDiscountPct > 0 ? ` (خصم ${plan.annualDiscountPct}٪)` : ''}
               </button>
             </div>
             <p className="mt-4 text-center text-3xl font-extrabold" aria-live="polite">
@@ -65,11 +67,17 @@ export function PricingSection({ plan }: { plan: BillingPlanConfig | null }) {
               </span>
             </p>
             <p className="mt-1 text-center text-sm text-zinc-600 dark:text-zinc-300">
-              الفرع الأول {formatMoney(plan.branchPriceMinor, plan.currencyCode)}
-              {plan.additionalBranchDiscountPct > 0
-                ? `، وكل فرع إضافي بخصم ${plan.additionalBranchDiscountPct}٪`
+              الفرع الأول {formatMoney(plan.branchPriceMinor, plan.currencyCode)} شهريًا
+              {plan.additionalBranchPriceMinor != null
+                ? `، ومن الفرع التاني للتاسع ${formatMoney(plan.additionalBranchPriceMinor, plan.currencyCode)} للفرع`
+                : plan.additionalBranchDiscountPct > 0
+                  ? `، وكل فرع إضافي بخصم ${plan.additionalBranchDiscountPct}٪`
+                  : ''}
+              {plan.volumeBranchPriceMinor != null
+                ? `، ومن الفرع العاشر ${formatMoney(plan.volumeBranchPriceMinor, plan.currencyCode)} للفرع`
                 : ''}
-              . الموظفون بلا حد داخل الفرع.
+              . الموظفون بلا حد داخل الفرع، وPilot أول فرع {plan.pilotDays} يوم مجانًا
+              مقابل ربط Google حقيقي وملاحظات مكتوبة.
             </p>
           </>
         ) : (

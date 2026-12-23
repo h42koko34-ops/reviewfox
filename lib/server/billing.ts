@@ -19,7 +19,11 @@ import {
 export interface PlanDbRow {
   id: string; status: string; currency_code: string;
   branch_price_minor: number; additional_branch_discount_pct: number;
-  annual_discount_pct: number; pilot_days: number; grace_days: number;
+  annual_discount_pct: number;
+  additional_branch_price_minor: number | null;
+  volume_branch_price_minor: number | null;
+  annual_months_paid: number | null;
+  pilot_days: number; grace_days: number;
   published_at: string | null; created_at: string;
 }
 
@@ -30,13 +34,18 @@ export const planRowToConfig = (r: PlanDbRow): PlanRow => ({
   branchPriceMinor: Number(r.branch_price_minor),
   additionalBranchDiscountPct: r.additional_branch_discount_pct,
   annualDiscountPct: r.annual_discount_pct,
+  additionalBranchPriceMinor: r.additional_branch_price_minor == null
+    ? null : Number(r.additional_branch_price_minor),
+  volumeBranchPriceMinor: r.volume_branch_price_minor == null
+    ? null : Number(r.volume_branch_price_minor),
+  annualMonthsPaid: r.annual_months_paid ?? null,
   pilotDays: r.pilot_days,
   graceDays: r.grace_days,
   publishedAt: r.published_at,
 });
 
 export const PLAN_COLUMNS =
-  'id, status, currency_code, branch_price_minor, additional_branch_discount_pct, annual_discount_pct, pilot_days, grace_days, published_at, created_at';
+  'id, status, currency_code, branch_price_minor, additional_branch_discount_pct, annual_discount_pct, additional_branch_price_minor, volume_branch_price_minor, annual_months_paid, pilot_days, grace_days, published_at, created_at';
 
 /** Published plan for the public page, or null (show no numbers). */
 export async function loadPublicPricing(
